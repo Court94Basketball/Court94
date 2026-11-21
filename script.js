@@ -860,14 +860,14 @@ function renderRosterEditor(roster) {
     rosterEditor.innerHTML = roster
         .map((player, index) => {
             return `
-                <div class="rosterRow" data-player-row="${player.id}">
+                <div class="rosterRow" data-player-row="${escapeHtml(player.id)}">
                     <input
                         type="text"
                         inputmode="numeric"
                         placeholder="#"
                         aria-label="Jersey number"
                         data-player-number
-                        value="${player.number}"
+                        value="${escapeHtml(player.number)}"
                     >
 
                     <input
@@ -875,7 +875,7 @@ function renderRosterEditor(roster) {
                         placeholder="Player name"
                         aria-label="Player name"
                         data-player-name
-                        value="${player.name}"
+                        value="${escapeHtml(player.name)}"
                     >
 <label class="keepAtTopOption">
     <input
@@ -1856,7 +1856,7 @@ const sortedRoster = [...onCourtPlayers, ...benchPlayers];
     class="playerCardStatButton playerCardMissButton"
     type="button"
     data-card-player-miss="${shotType}"
-    data-card-player-id="${player.id}"
+    data-card-player-id="${escapeHtml(player.id)}"
 >
     <span>${shotTypes[shotType].label} Miss</span>
 
@@ -1889,7 +1889,7 @@ const sortedRoster = [...onCourtPlayers, ...benchPlayers];
     class="playerCardStatButton"
     type="button"
     data-card-player-stat="${statKey}"
-    data-card-player-id="${player.id}"
+    data-card-player-id="${escapeHtml(player.id)}"
 >
     <span data-short-label="${landscapeStatLabels[statKey] || ""}">${stat.shortName || stat.name}</span>
 
@@ -1907,25 +1907,25 @@ const sortedRoster = [...onCourtPlayers, ...benchPlayers];
             return `
                 <article
                     class="playerCard"
-                    data-player-card="${player.id}"
+                    data-player-card="${escapeHtml(player.id)}"
                 >
 
                     <div class="playerCardHeader">
 
                         <div>
                             <span class="playerCardNumber">
-                                #${player.number || "—"}
+                                #${escapeHtml(player.number || "—")}
                             </span>
 
                             <strong class="playerCardName">
-                                ${player.name || "Unnamed"}
+                                ${escapeHtml(player.name || "Unnamed")}
                             </strong>
                         </div>
 
                         <button
     class="playerSubButton"
     type="button"
-    data-sub-player-id="${player.id}"
+    data-sub-player-id="${escapeHtml(player.id)}"
     data-sub-action="${
         currentFive.includes(player.id) ? "out" : "in"
     }"
@@ -1952,7 +1952,7 @@ const sortedRoster = [...onCourtPlayers, ...benchPlayers];
                                         class="playerCardPointButton"
                                         type="button"
                                         data-card-player-points="1"
-                                        data-card-player-id="${player.id}"
+                                        data-card-player-id="${escapeHtml(player.id)}"
                                     >
                                         +1
                                     </button>
@@ -1961,7 +1961,7 @@ const sortedRoster = [...onCourtPlayers, ...benchPlayers];
                                         class="playerCardPointButton"
                                         type="button"
                                         data-card-player-points="2"
-                                        data-card-player-id="${player.id}"
+                                        data-card-player-id="${escapeHtml(player.id)}"
                                     >
                                         +2
                                     </button>
@@ -1970,7 +1970,7 @@ const sortedRoster = [...onCourtPlayers, ...benchPlayers];
                                         class="playerCardPointButton"
                                         type="button"
                                         data-card-player-points="3"
-                                        data-card-player-id="${player.id}"
+                                        data-card-player-id="${escapeHtml(player.id)}"
                                     >
                                         +3
                                     </button>
@@ -1987,7 +1987,7 @@ const sortedRoster = [...onCourtPlayers, ...benchPlayers];
                         <button
                             class="playerCardUndoButton undoSpan${undoSpan} undoSpanTwo${undoSpanTwo}"
                             type="button"
-                            data-card-player-undo="${player.id}"
+                            data-card-player-undo="${escapeHtml(player.id)}"
                         >
                             ↶ Undo
                         </button>
@@ -3262,7 +3262,7 @@ function formatShotCell(stats, column, showPercentage) {
 function renderShotRow(label, stats, showPercentage, rowClass = "") {
     return `
         <tr class="${rowClass}">
-            <td class="playerNameCell">${label}</td>
+            <td class="playerNameCell">${escapeHtml(label)}</td>
             ${shotReportColumns
                 .map((column) => formatShotCell(stats, column, showPercentage))
                 .join("")}
@@ -3487,8 +3487,8 @@ function renderPlayerShootingByGame(playerGames, playerId) {
             if (!getPlayersWhoPlayed(game).has(playerId)) {
                 return `
                     <tr class="dnpRow">
-                        <td>${game.gameDate || "—"}</td>
-                        <td>${game.opponent || "—"}</td>
+                        <td>${escapeHtml(game.gameDate || "—")}</td>
+                        <td>${escapeHtml(game.opponent || "—")}</td>
                         <td colspan="${shotReportColumns.length + 1}">DNP</td>
                     </tr>
                 `;
@@ -3506,8 +3506,8 @@ function renderPlayerShootingByGame(playerGames, playerId) {
 
             return `
                 <tr>
-                    <td>${game.gameDate || "—"}</td>
-                    <td>${game.opponent || "—"}</td>
+                    <td>${escapeHtml(game.gameDate || "—")}</td>
+                    <td>${escapeHtml(game.opponent || "—")}</td>
                     ${cells}
                     <td>${coverageLabels[coverage]}</td>
                 </tr>
@@ -3791,7 +3791,7 @@ function renderSeasonPlayerTable(season, view) {
 
             return `
                 <tr>
-                    <td class="seasonPlayerName">#${row.player.number || "—"} ${row.player.name || "Unnamed"}</td>
+                    <td class="seasonPlayerName">#${escapeHtml(row.player.number || "—")} ${escapeHtml(row.player.name || "Unnamed")}</td>
                     <td>${row.gamesPlayed}</td>
                     <td class="seasonPoints">${pointGames ? points : "—"}</td>
                     ${formatSeasonCell(row, "points", "averages").replace("<td>", '<td class="seasonPoints">')}
@@ -4423,7 +4423,7 @@ function renderLineupPlusMinusSection(game, team, finalScore) {
     if (!finalScore || finalScore.opponent === null) {
         notes.push(renderLineupNote(
             "Info",
-            `Recorded so far: ${isPlusMinus ? `${team.teamName} ${recordedTeamPoints}, ` : ""}Opponent ${recordedOpponentPoints}. These are checked against the final score once it's entered.`
+            `Recorded so far: ${isPlusMinus ? `${escapeHtml(team.teamName)} ${recordedTeamPoints}, ` : ""}Opponent ${recordedOpponentPoints}. These are checked against the final score once it's entered.`
         ));
     } else {
         const teamMatches =
@@ -4439,7 +4439,7 @@ function renderLineupPlusMinusSection(game, team, finalScore) {
                   )
                 : renderLineupNote(
                       "Warn",
-                      `<strong>Recorded points don't match the final score.</strong> Recorded: ${isPlusMinus ? `${team.teamName} ${recordedTeamPoints}, ` : ""}Opponent ${recordedOpponentPoints}. Final: ${finalScore.team}–${finalScore.opponent}. Lineup numbers include recorded points only.`
+                      `<strong>Recorded points don't match the final score.</strong> Recorded: ${isPlusMinus ? `${escapeHtml(team.teamName)} ${recordedTeamPoints}, ` : ""}Opponent ${recordedOpponentPoints}. Final: ${finalScore.team}–${finalScore.opponent}. Lineup numbers include recorded points only.`
                   )
         );
     }
@@ -4452,7 +4452,7 @@ function renderLineupPlusMinusSection(game, team, finalScore) {
         const player = rosterById.get(String(playerId));
 
         return player
-            ? `#${player.number || "—"} ${player.name || "Unnamed"}`
+            ? `#${escapeHtml(player.number || "—")} ${escapeHtml(player.name || "Unnamed")}`
             : "Removed player";
     };
 
@@ -4728,7 +4728,7 @@ function getSeasonLineupTotals(teamGames, includePartial) {
 }
 
 function getSeasonLineupGameLabel(game) {
-    return `vs ${game.opponent || "Opponent"}${game.gameDate ? ` (${game.gameDate})` : ""}`;
+    return `vs ${escapeHtml(game.opponent || "Opponent")}${game.gameDate ? ` (${escapeHtml(game.gameDate)})` : ""}`;
 }
 
 function renderSeasonLineupSection(teamGames, team, seasonName) {
@@ -4762,7 +4762,7 @@ function renderSeasonLineupSection(teamGames, team, seasonName) {
         const player = rosterById.get(String(playerId));
 
         if (player) {
-            return `#${player.number || "—"} ${player.name || "Unnamed"}`;
+            return `#${escapeHtml(player.number || "—")} ${escapeHtml(player.name || "Unnamed")}`;
         }
 
         return removedIds.length > 1
@@ -5636,12 +5636,22 @@ const summaryViewIds = {
     }
 };
 
-function escapeSummaryText(text) {
-    return String(text ?? "")
+// Makes text safe to put inside HTML: as page text, or inside a quoted attribute ("..." or '...').
+// Use it for everything a coach typed or that comes from saved data (names, jersey numbers, team,
+// school, season, opponent, date, scores, IDs) whenever it goes into innerHTML. It shows exactly the same
+// text as before (like `${value}`), but characters such as < > " ' & can't become page code.
+// Not for JavaScript code, URLs or CSS selectors (Court94 puts saved text in none of those).
+function escapeHtml(value) {
+    return String(value)
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function escapeSummaryText(text) {
+    return escapeHtml(text ?? "");
 }
 
 function getSummaryPeriodOrder(game) {
@@ -6080,7 +6090,7 @@ function renderSummaryPlayerTables(game, team, periods) {
     const scoringRows = team.roster
         .map((player) => `
             <tr>
-                <td class="playerNameCell">${player.name || "Unnamed"}</td>
+                <td class="playerNameCell">${escapeHtml(player.name || "Unnamed")}</td>
                 ${periods
                     .map(
                         (period) => `<td>${game.playerStatsByPeriod?.[period]?.[player.id]?.points || 0}</td>`
@@ -6123,8 +6133,8 @@ function renderSummaryPlayerTables(game, team, periods) {
     const statRows = team.roster
         .map((player) => `
             <tr>
-                <td>${player.number || "—"}</td>
-                <td class="playerNameCell">${player.name || "Unnamed"}</td>
+                <td>${escapeHtml(player.number || "—")}</td>
+                <td class="playerNameCell">${escapeHtml(player.name || "Unnamed")}</td>
                 ${playerStatColumns
                     .map((statKey) => `<td>${playerStatTotal(player.id, statKey)}</td>`)
                     .join("")}
@@ -6419,11 +6429,11 @@ function renderSummaryScoreNote(team) {
             const now = document.getElementById(side.inputId).value;
 
             return (
-                `You had changed ${side.label} score to ${review[side.key]}. ` +
+                `You had changed ${escapeHtml(side.label)} score to ${escapeHtml(review[side.key])}. ` +
                 `Scoring was added or undone in the tracker since then, so it has been ` +
                 (now === ""
                     ? "cleared. Please enter the final score."
-                    : `recalculated from the tracker (${now}). Please review it before saving.`)
+                    : `recalculated from the tracker (${escapeHtml(now)}). Please review it before saving.`)
             );
         });
 
@@ -7510,11 +7520,11 @@ function renderGameStarterChoices(team, checkedPlayerIds) {
                 <input
                     type="checkbox"
                     class="gameStarterCheckbox"
-                    data-player-id="${player.id}"
+                    data-player-id="${escapeHtml(player.id)}"
                     ${checkedPlayerIds.includes(player.id) ? "checked" : ""}
                 >
                 <span>
-                    #${player.number} ${player.name}
+                    #${escapeHtml(player.number)} ${escapeHtml(player.name)}
                 </span>
             </label>
         `;
@@ -7625,11 +7635,11 @@ function openTeamDetails(teamId) {
             return `
                 <div class="detailsPlayer">
                     <span class="detailsPlayerNumber">
-                        ${player.number || "—"}
+                        ${escapeHtml(player.number || "—")}
                     </span>
 
                     <span class="detailsPlayerName">
-                        ${player.name || "Unnamed Player"}
+                        ${escapeHtml(player.name || "Unnamed Player")}
                     </span>
                 </div>
             `;
@@ -7725,12 +7735,12 @@ if (teamGames.length === 0) {
                                 ${resultLetter}
                             </span>
 
-                            vs ${game.opponent} ${renderGameTypeBadge(game)}
+                            vs ${escapeHtml(game.opponent)} ${renderGameTypeBadge(game)}
                         </h4>
 
                         <p>
-                            ${game.gameDate || "Date not entered"}
-                            · ${game.teamScore}-${game.opponentScore}
+                            ${escapeHtml(game.gameDate || "Date not entered")}
+                            · ${escapeHtml(game.teamScore)}-${escapeHtml(game.opponentScore)}
                         </p>
 
                     </div>
@@ -7738,7 +7748,7 @@ if (teamGames.length === 0) {
                     <button
                         class="viewGameButton"
                         type="button"
-                        data-view-game="${game.id}"
+                        data-view-game="${escapeHtml(game.id)}"
                     >
                         View Game
                     </button>
@@ -7788,14 +7798,14 @@ function renderTeams() {
             return `
                 <article
     class="teamCard"
-    data-open-team="${team.id}"
+    data-open-team="${escapeHtml(team.id)}"
 >
 
                     <div>
-                        <h3>${fullName || team.teamName}</h3>
+                        <h3>${escapeHtml(fullName || team.teamName)}</h3>
 
                         <p>
-                            ${team.season || "Season not entered"}
+                            ${escapeHtml(team.season || "Season not entered")}
                             · ${team.roster.length} players
                         </p>
                     </div>
@@ -7805,7 +7815,7 @@ function renderTeams() {
                         <button
                             class="smallButton"
                             type="button"
-                            data-edit-team="${team.id}"
+                            data-edit-team="${escapeHtml(team.id)}"
                         >
                             Edit
                         </button>
@@ -7813,7 +7823,7 @@ function renderTeams() {
                         <button
                             class="smallButton deleteButton"
                             type="button"
-                            data-delete-team="${team.id}"
+                            data-delete-team="${escapeHtml(team.id)}"
                         >
                             Delete
                         </button>
@@ -7952,17 +7962,17 @@ function renderGamesTeamFilter() {
                             ? "activeGamesTeamCard"
                             : ""
                     }"
-                    data-games-team-id="${team.id}"
+                    data-games-team-id="${escapeHtml(team.id)}"
                 >
                     <span class="gamesTeamCardName">
-                        ${teamLabel || "Team"}
+                        ${escapeHtml(teamLabel || "Team")}
                     </span>
 
                     ${
                         team.season
                             ? `
                                 <span class="gamesTeamCardSeason">
-                                    ${team.season}
+                                    ${escapeHtml(team.season)}
                                 </span>
                             `
                             : ""
@@ -8093,24 +8103,24 @@ if (!selectedFilterTeamId) {
                                     ${resultLetter}
                                 </span>
 
-                                ${teamLabel || "Team"}
-                                vs ${game.opponent} ${renderGameTypeBadge(game)}
+                                ${escapeHtml(teamLabel || "Team")}
+                                vs ${escapeHtml(game.opponent)} ${renderGameTypeBadge(game)}
                             </h4>
 
                             <p>
                                 ${
-                                    game.gameDate ||
-                                    "Date not entered"
+                                    escapeHtml(game.gameDate ||
+                                    "Date not entered")
                                 }
                                 ·
-                                ${game.teamScore}-${game.opponentScore}
+                                ${escapeHtml(game.teamScore)}-${escapeHtml(game.opponentScore)}
                             </p>
                         </div>
 
                         <button
                             class="viewGameButton"
                             type="button"
-                            data-games-view-game="${game.id}"
+                            data-games-view-game="${escapeHtml(game.id)}"
                         >
                             View Game
                         </button>
@@ -8216,9 +8226,9 @@ document
                 <button
                     type="button"
                     class="reportsTeamCard"
-                    data-reports-team-id="${team.id}"
+                    data-reports-team-id="${escapeHtml(team.id)}"
                 >
-                    ${teamLabel}
+                    ${escapeHtml(teamLabel)}
                 </button>
             `;
         })
@@ -8284,8 +8294,8 @@ function renderReportsSeasonFilter() {
         ${seasonList
             .map((season) => {
                 return `
-                    <option value="${season}">
-                        ${season}
+                    <option value="${escapeHtml(season)}">
+                        ${escapeHtml(season)}
                     </option>
                 `;
             })
@@ -8461,7 +8471,7 @@ if (!teamId || !selectedSeason) {
         ${renderReportPastGames(team, selectedSeason, seasonGames)}
 
         <div class="reportSection">
-            <h3>${teamLabel}</h3>
+            <h3>${escapeHtml(teamLabel)}</h3>
 
             <div class="reportOverviewGrid">
                 <div class="reportStatCard">
@@ -8581,12 +8591,12 @@ if (!teamId || !selectedSeason) {
                 ${playerSeasonStats
                     .map((player) => {
                         return `
-                            <option value="${player.id}">
+                            <option value="${escapeHtml(player.id)}">
                                 ${
                                     player.number
-                                        ? `#${player.number} `
+                                        ? `#${escapeHtml(player.number)} `
                                         : ""
-                                }${player.name}
+                                }${escapeHtml(player.name)}
                             </option>
                         `;
                     })
@@ -8674,11 +8684,11 @@ if (!teamId || !selectedSeason) {
                                 return `
                                     <tr>
                                         <td>
-                                            ${game.gameDate || "—"}
+                                            ${escapeHtml(game.gameDate || "—")}
                                         </td>
 
                                         <td>
-                                            ${game.opponent || "—"}
+                                            ${escapeHtml(game.opponent || "—")}
                                         </td>
 
                                         <td>
@@ -8686,7 +8696,7 @@ if (!teamId || !selectedSeason) {
                                         </td>
 
                                         <td>
-                                            ${game.teamScore}-${game.opponentScore}
+                                            ${escapeHtml(game.teamScore)}-${escapeHtml(game.opponentScore)}
                                         </td>
 
                                         ${selectedTeamStats
@@ -8827,7 +8837,7 @@ function renderReportPastGames(team, season, teamGames) {
                             >
                                 <span class="gameResultBadge ${result[1]}">${result[0]}</span>
                                 <span class="reportPastGameOpponent">vs ${escapeSummaryText(game.opponent || "Opponent")}</span>${renderGameTypeBadge(game)}
-                                <span class="reportPastGameMeta">${escapeSummaryText(game.gameDate || "Date not entered")} · ${game.teamScore}-${game.opponentScore}</span>
+                                <span class="reportPastGameMeta">${escapeSummaryText(game.gameDate || "Date not entered")} · ${escapeHtml(game.teamScore)}-${escapeHtml(game.opponentScore)}</span>
                             </button>
                         `;
                     })
@@ -8996,8 +9006,8 @@ const tracked = trackedByGame.get(game);
 if (!playedByGame.get(game)) {
     return `
                                 <tr class="dnpRow">
-                                    <td>${game.gameDate || "—"}</td>
-                                    <td>${game.opponent || "—"}</td>
+                                    <td>${escapeHtml(game.gameDate || "—")}</td>
+                                    <td>${escapeHtml(game.opponent || "—")}</td>
                                     <td colspan="${playerStats.length + 2}">DNP</td>
                                 </tr>
                             `;
@@ -9013,11 +9023,11 @@ const totalRebounds =
 return `
                                 <tr>
                                     <td>
-                                        ${game.gameDate || "—"}
+                                        ${escapeHtml(game.gameDate || "—")}
                                     </td>
 
                                     <td>
-                                        ${game.opponent || "—"}
+                                        ${escapeHtml(game.opponent || "—")}
                                     </td>
 
                                     <td>
