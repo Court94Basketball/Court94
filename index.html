@@ -11,6 +11,7 @@
     <title>Court94</title>
 
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="auth/auth-panel.css">
 </head>
 
 <body>
@@ -1309,6 +1310,16 @@
 
                 <dl id="offlineInfo" class="storageInfo"></dl>
             </section>
+
+            <!-- Court94 account sign-in (auth/). Stays hidden unless
+                 auth/auth-config.js is filled in. Never changes local data. -->
+            <section
+                id="accountCard"
+                class="formCard storageCard"
+                data-court94-auth-panel
+                data-court94-auth-recheck="#settingsBtn"
+                hidden
+            ></section>
         </section>
 
     </main>
@@ -1318,6 +1329,9 @@
     <script src="storage.js"></script>
     <script src="safetycopy.js"></script>
     <script src="offline.js"></script>
+    <script src="auth/auth-config.js"></script>
+    <script src="auth/auth-core.js"></script>
+    <script src="auth/auth-panel.js"></script>
 
 </body>
 </html>

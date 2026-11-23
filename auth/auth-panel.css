@@ -1,0 +1,266 @@
+/* Court94 account sign-in card (auth-panel.js).
+   Self-contained: every rule is scoped to .c94a-panel and uses the tracker's
+   colours when they exist (style.css), with the same values as fallbacks, so
+   a landing page can use this file without the tracker's stylesheet.
+   Touch: buttons and fields are at least 48px tall, and text in fields is
+   17px so iPhone/iPad Safari doesn't zoom in when a field is tapped. */
+
+.c94a-panel [hidden] {
+    display: none !important;
+}
+
+.c94a-panel .c94a-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 8px;
+    color: var(--navy-dark, #082b52);
+    font-size: 22px;
+}
+
+.c94a-panel .c94a-badge {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--gold, #ffd447);
+    color: var(--navy-dark, #082b52);
+    font-size: 13px;
+    font-weight: 900;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
+.c94a-panel .c94a-intro,
+.c94a-panel .c94a-note,
+.c94a-panel .c94a-fine,
+.c94a-panel .c94a-confirmText {
+    margin: 0 0 16px;
+    color: var(--muted, #66788a);
+    font-size: 15px;
+    line-height: 1.5;
+}
+
+.c94a-panel .c94a-confirmText {
+    color: var(--text, #102a43);
+    font-weight: 700;
+}
+
+.c94a-panel .c94a-note {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #eef3f8;
+    color: var(--text, #102a43);
+}
+
+.c94a-panel .c94a-fine {
+    margin: 14px 0 0;
+    font-size: 14px;
+}
+
+.c94a-panel .c94a-form {
+    display: grid;
+    gap: 14px;
+    max-width: 460px;
+}
+
+.c94a-panel .c94a-field {
+    display: grid;
+    gap: 7px;
+    color: var(--navy-dark, #082b52);
+    font-weight: 800;
+}
+
+.c94a-panel .c94a-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 48px;
+    border: 2px solid var(--border, #d8e1ea);
+    border-radius: 11px;
+    padding: 10px 12px;
+    background: white;
+    color: var(--text, #102a43);
+    font: inherit;
+    font-size: 17px;
+    font-weight: 400;
+}
+
+.c94a-panel .c94a-input:focus {
+    outline: none;
+    border-color: var(--navy, #0b3a6f);
+    box-shadow: 0 0 0 3px rgba(11, 58, 111, 0.12);
+}
+
+.c94a-panel .c94a-input:disabled {
+    background: #f4f7fb;
+    color: var(--muted, #66788a);
+}
+
+.c94a-panel .c94a-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-width: 140px;
+    min-height: 48px;
+    border: none;
+    border-radius: 12px;
+    padding: 12px 20px;
+    font: inherit;
+    font-weight: 900;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.c94a-panel .c94a-form .c94a-button {
+    justify-self: start;
+}
+
+.c94a-panel .c94a-primary {
+    background: var(--navy, #0b3a6f);
+    color: white;
+}
+
+.c94a-panel .c94a-secondary {
+    background: var(--gold, #ffd447);
+    color: var(--navy-dark, #082b52);
+}
+
+.c94a-panel .c94a-plain {
+    background: #e6ebf0;
+    color: var(--text, #102a43);
+}
+
+.c94a-panel .c94a-button:disabled {
+    cursor: default;
+    opacity: 0.8;
+}
+
+.c94a-panel .c94a-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+/* Loading indicator: a small spinning ring inside the button. */
+.c94a-panel .c94a-spinner {
+    display: none;
+    width: 16px;
+    height: 16px;
+    border: 3px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: c94a-spin 0.8s linear infinite;
+}
+
+.c94a-panel .c94a-busy .c94a-spinner {
+    display: inline-block;
+}
+
+.c94a-panel .c94a-checking::before {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    margin-right: 8px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    vertical-align: -1px;
+    animation: c94a-spin 0.8s linear infinite;
+    content: "";
+}
+
+@keyframes c94a-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .c94a-panel .c94a-spinner,
+    .c94a-panel .c94a-checking::before {
+        animation-duration: 2.4s;
+    }
+}
+
+.c94a-panel .c94a-info {
+    display: grid;
+    grid-template-columns: minmax(110px, 160px) 1fr;
+    gap: 10px 16px;
+    margin: 0 0 16px;
+    font-size: 16px;
+    line-height: 1.4;
+}
+
+.c94a-panel .c94a-info dt {
+    color: var(--muted, #66788a);
+    font-weight: 700;
+}
+
+.c94a-panel .c94a-info dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.c94a-panel .c94a-who {
+    font-weight: 800;
+}
+
+.c94a-panel .c94a-access[data-access="allowed"] {
+    color: #14532d;
+    font-weight: 700;
+}
+
+.c94a-panel .c94a-access[data-access="pending"] {
+    color: #7a3e00;
+    font-weight: 700;
+}
+
+.c94a-panel .c94a-message {
+    margin: 14px 0 0;
+    font-size: 15px;
+    line-height: 1.5;
+}
+
+.c94a-panel .c94a-message:empty {
+    display: none;
+}
+
+.c94a-panel .c94a-message[data-kind="error"] {
+    padding: 10px 12px;
+    border-left: 4px solid var(--danger, #b42318);
+    border-radius: 10px;
+    background: #fdecea;
+    color: #7a1a12;
+    font-weight: 700;
+}
+
+.c94a-panel .c94a-message[data-kind="warn"] {
+    padding: 10px 12px;
+    border-left: 4px solid #d97706;
+    border-radius: 10px;
+    background: #fff4e5;
+    color: #7a3e00;
+}
+
+.c94a-panel .c94a-message[data-kind="ok"] {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #e8f5ec;
+    color: #14532d;
+}
+
+@media (max-width: 520px) {
+    .c94a-panel .c94a-info {
+        grid-template-columns: 1fr;
+        gap: 2px;
+    }
+
+    .c94a-panel .c94a-info dd {
+        margin-bottom: 8px;
+    }
+
+    .c94a-panel .c94a-form .c94a-button,
+    .c94a-panel .c94a-signedIn .c94a-button {
+        width: 100%;
+    }
+}
