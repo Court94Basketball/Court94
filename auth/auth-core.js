@@ -1063,7 +1063,10 @@
 
         if (stored) {
             session = stored;
-            state = signedInState(stored);
+            // Merge, don't replace: an email link opened just above may have
+            // set a message ("This link has expired", "Email confirmed") or
+            // the "Set a new password" window; it must survive the sign-in.
+            state = { ...state, ...signedInState(stored) };
             checkAccess();
         }
 
