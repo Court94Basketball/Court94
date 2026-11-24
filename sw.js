@@ -20,7 +20,7 @@
 // fingerprint left out of date stops the update from installing, never mixes
 // versions. APP_VERSION is the first 10 characters of the SHA-256 of the
 // "<file> <fingerprint>" lines.
-const APP_VERSION = "4821058bbc";
+const APP_VERSION = "97123018d6";
 const APP_FILES = {
     "index.html": "463b8f0ceea92b7ff78457b26d0f03fd9dc9ee51792f1257731a9439193035f9",
     "style.css": "13883932524b881925389ad5b630f3f8be76be391767af895fa5d6e360821cf4",
@@ -29,10 +29,10 @@ const APP_FILES = {
     "storage.js": "cc060a87718a83db2828d0ddcfb7cf24bde2a9ecea9e50248a0a77210f474de3",
     "offline.js": "9aae3a7cd4901b3217fa25652e4d4d24126849cf021ddacd0124efba8a93e775",
     "safetycopy.js": "17d84665623ed767b554d0aed704b4d74a1a2dac1c6085a9d43998c956a7759b",
-    "auth/auth-panel.css": "443ff05ae1f949355c6fa25a24af5f4446c22f70212e65492a671820ebd70b3d",
-    "auth/auth-config.js": "ab834afb920486fe59b9e439088a0d84ea63df9cb9a23f26de8e64053d514ee8",
-    "auth/auth-core.js": "1d2fc4ecb67ced95e55a6e30ebb14cf31c8386f54d1da65338fdaa84953dfd43",
-    "auth/auth-panel.js": "bbb87f0bbc9debc78d26e5d42a2af5bef9ab86f65f57276497ff6a20904a7394",
+    "auth/auth-panel.css": "f8a019d8b3b28bce45e3f470f4141639bf3dd9c764f9fd4a0079139e8e5db7a6",
+    "auth/auth-config.js": "5bfaf21dcbb8d5445d077385161bbe99740b40ca073d7f8892af38f269fceee8",
+    "auth/auth-core.js": "f802d9082b921f02cf7655adce7adc54909d0c6b2fac01f37a0834052fa5c3fa",
+    "auth/auth-panel.js": "ea633ee69a23f200681aaf1efc46cb0ff8bb7d6cfaab58a60c8abb7bd1a612a9",
     "images/Court94 Banner Logo.png": "f751396ce17a0b7138c9d153ad5d1a4ed368f03fc5aec3c9e3920f143f57681d",
     "images/Court94-logo.png": "d6337ca2da22f2d1ba490e7f659f86dce175454bc8700c3ee16a760dd2cfbfc4"
 };

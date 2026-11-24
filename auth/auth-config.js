@@ -9,9 +9,17 @@
 //                    to be public. Never a secret key, service-role key or
 //                    database password: auth-core.js refuses those anyway.
 //
+// Optional (off unless set to true; each needs Supabase set up first):
+//   allowSignUp        - shows "Create an account" (Supabase: sign-ups ON,
+//                        "Confirm email" ON, email sending set up)
+//   allowPasswordReset - shows "Forgot password?" (Supabase: email sending
+//                        set up, this site in the Redirect URLs list)
+//
 // A page may set window.COURT94_AUTH_CONFIG before this file loads (tests do);
 // in that case the values here are not used.
 window.COURT94_AUTH_CONFIG = window.COURT94_AUTH_CONFIG || {
     supabaseUrl: "",
-    publishableKey: ""
+    publishableKey: "",
+    allowSignUp: false,
+    allowPasswordReset: false
 };

@@ -249,6 +249,113 @@
     color: #14532d;
 }
 
+/* Sign-up / forgot-password additions */
+.c94a-panel .c94a-subtitle {
+    margin: 0;
+    color: var(--navy-dark, #082b52);
+    font-size: 19px;
+}
+
+.c94a-panel .c94a-hint {
+    color: var(--muted, #66788a);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.4;
+}
+
+.c94a-panel .c94a-fineTop {
+    margin: 0;
+}
+
+/* Text-style buttons: still 44px tall for fingers, spaced apart. */
+.c94a-panel .c94a-link {
+    justify-self: start;
+    min-height: 44px;
+    border: none;
+    padding: 8px 2px;
+    background: none;
+    color: var(--navy, #0b3a6f);
+    font: inherit;
+    font-size: 16px;
+    font-weight: 800;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.c94a-panel .c94a-link:disabled {
+    color: var(--muted, #66788a);
+    cursor: default;
+}
+
+.c94a-panel .c94a-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 28px;
+}
+
+.c94a-panel .c94a-sent {
+    display: grid;
+    gap: 14px;
+    max-width: 460px;
+}
+
+.c94a-panel .c94a-sent .c94a-note {
+    margin: 0;
+}
+
+.c94a-panel .c94a-sent .c94a-button {
+    justify-self: start;
+}
+
+/* Window over the page: email-link results and "set a new password". */
+.c94a-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(8, 43, 82, 0.55);
+}
+
+.c94a-overlay[hidden] {
+    display: none;
+}
+
+.c94a-panel.c94a-dialog {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 480px;
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    border-radius: 18px;
+    padding: 22px;
+    background: white;
+    box-shadow: 0 18px 50px rgba(8, 43, 82, 0.35);
+    font-family: inherit;
+}
+
+.c94a-panel.c94a-dialog .c94a-dialogText {
+    margin: 0 0 16px;
+    color: var(--text, #102a43);
+    font-size: 16px;
+    line-height: 1.5;
+}
+
+.c94a-panel.c94a-dialog .c94a-note {
+    margin: 0;
+}
+
+@media (max-width: 520px) {
+    .c94a-panel .c94a-sent .c94a-button,
+    .c94a-panel.c94a-dialog .c94a-button {
+        width: 100%;
+    }
+}
+
 @media (max-width: 520px) {
     .c94a-panel .c94a-info {
         grid-template-columns: 1fr;
