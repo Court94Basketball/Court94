@@ -1441,6 +1441,13 @@ const selectedGamePlayerStats = normalizePlayerStatSelection(
     liveGameState = {
         ...currentGameSetup,
 
+        // The game's permanent ID, fixed now and kept when it is saved (the
+        // saved game's id). Set after the setup values so a new game never
+        // inherits another game's ID. The name is the one every earlier
+        // version already reads, so a game started here saves under the
+        // same ID on an older page (an update or a rollback).
+        completedGameId: crypto.randomUUID(),
+
         gameStarters,
 currentFive: [...gameStarters],
 playerDisplayOrder: [
@@ -6309,7 +6316,9 @@ renderGameSummarySections("screen", liveGameState, team, {
     })
 });
 
-// The saved game's ID is fixed now, so a save that was interrupted and
+// New games get their ID when they start (startLiveGame). A game started on
+// an older version, or restored from an older backup, gets it here. Either
+// way it is fixed before saving, so a save that was interrupted and
 // tried again can never add the same game twice. summaryOpen lets a reload
 // come back to this summary.
 if (!liveGameState.completedGameId) {

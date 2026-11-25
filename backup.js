@@ -460,11 +460,42 @@ function analyzeCourt94Backup(backup) {
     const teamChanges = compareRecords(currentTeams, backup.data.teams);
     const gameChanges = compareRecords(currentGames, backup.data.games);
 
+    // The game in progress may be in another Court94 tab or window, so the
+    // saved game-in-progress is checked as well as this page's own.
+    const storedLiveState = readStoredLiveGameState(originalRaw.liveGame);
+
     // The team being tracked in a live game can't be replaced mid-game.
-    const activeTeamId = liveGameState ? liveGameState.teamId : null;
+    const activeTeamId = liveGameState
+        ? liveGameState.teamId
+        : storedLiveState
+            ? storedLiveState.teamId
+            : null;
 
     teamChanges.conflicts.forEach((conflict) => {
         conflict.locked = conflict.id === activeTeamId;
+    });
+
+    // A game keeps one ID from its start to its save (completedGameId), so
+    // the backup may hold a finished copy of the game being tracked on this
+    // device right now. That copy isn't added (saving this game would then
+    // be refused as "already saved") and can't replace anything mid-game.
+    // It stays in the backup file: after this game is saved, restoring
+    // again offers the two versions to choose from.
+    const activeGameId =
+        getGameIdOf(liveGameState) || getGameIdOf(storedLiveState);
+
+    const heldBackGames = activeGameId
+        ? gameChanges.add.filter((game) => game.id === activeGameId).length
+        : 0;
+
+    if (heldBackGames) {
+        gameChanges.add = gameChanges.add.filter(
+            (game) => game.id !== activeGameId
+        );
+    }
+
+    gameChanges.conflicts.forEach((conflict) => {
+        conflict.locked = Boolean(activeGameId) && conflict.id === activeGameId;
     });
 
     const knownTeamIds = new Set(
@@ -479,11 +510,24 @@ function analyzeCourt94Backup(backup) {
 
     if (backup.data.liveGame) {
         const state = backup.data.liveGame.liveGameState;
+        const backupLiveGameId = getGameIdOf(state);
         let blockedReason = null;
 
-        if (liveGameState) {
+        // The same game (same ID) is already a saved game here or in the
+        // backup: restoring it would bring a finished game back as
+        // unfinished, and it couldn't be saved again.
+        const alreadySaved =
+            Boolean(backupLiveGameId) &&
+            [...currentGames, ...gameChanges.add].some(
+                (game) => game.id === backupLiveGameId
+            );
+
+        if (liveGameState || storedLiveState) {
             blockedReason =
                 "This device already has a game in progress, so the backup's game in progress will not be restored. The game on this device will not be changed.";
+        } else if (alreadySaved) {
+            blockedReason =
+                "This game was already finished and saved, so the backup's unfinished copy will not be restored. The saved game will not be changed.";
         } else if (!knownTeamIds.has(state.teamId)) {
             blockedReason =
                 "The team for this game isn't on this device or in the backup, so it can't be restored.";
@@ -515,8 +559,31 @@ function analyzeCourt94Backup(backup) {
         teamChanges,
         gameChanges,
         orphanGames,
+        heldBackGames,
         liveGame
     };
+}
+
+// A game's permanent ID: completedGameId on a game in progress (set when it
+// starts, or at the summary on older versions). Null when it has none yet.
+function getGameIdOf(state) {
+    return isPlainObject(state) && isNonEmptyString(state.completedGameId)
+        ? state.completedGameId
+        : null;
+}
+
+// The game in progress as saved on this device (it may belong to another
+// tab or window), or null when there is none or it can't be read.
+function readStoredLiveGameState(raw) {
+    try {
+        const snapshot = raw ? JSON.parse(raw) : null;
+
+        return isPlainObject(snapshot) && isPlainObject(snapshot.liveGameState)
+            ? snapshot.liveGameState
+            : null;
+    } catch (error) {
+        return null;
+    }
 }
 
 function planHasChanges(plan) {
@@ -570,7 +637,7 @@ function applyCourt94Restore(plan, choices = {}) {
 
     const gamesToReplace = new Map(
         plan.gameChanges.conflicts
-            .filter((conflict) => useBackupGameIds.has(conflict.id))
+            .filter((conflict) => !conflict.locked && useBackupGameIds.has(conflict.id))
             .map((conflict) => [conflict.id, conflict.backup])
     );
 
@@ -791,7 +858,9 @@ function renderConflictRows(conflicts, kind, teamLookup) {
 
                     ${
                         conflict.locked
-                            ? `<p class="restoreWarning">This team is being used in the game in progress, so it can't be replaced right now.</p>`
+                            ? kind === "team"
+                                ? `<p class="restoreWarning">This team is being used in the game in progress, so it can't be replaced right now.</p>`
+                                : `<p class="restoreWarning">This is the game in progress on this device, so it can't be replaced right now.</p>`
                             : ""
                     }
                 </div>
@@ -877,6 +946,18 @@ function renderRestoreReview(plan) {
         `
         : "";
 
+    // The backup's finished copy of the game being tracked here (see
+    // analyzeCourt94Backup): kept out, and the coach is told why.
+    const heldBackSection = plan.heldBackGames
+        ? `
+            <h4>Game in progress on this device</h4>
+            <p class="restoreWarning">
+                This backup has a finished copy of the game in progress on this device, so that copy will not be restored now.
+                Finish and save this game first. Then restore this backup again to choose which version to keep.
+            </p>
+        `
+        : "";
+
     let liveGameSection = "";
 
     if (liveGame) {
@@ -908,7 +989,12 @@ function renderRestoreReview(plan) {
         panel.innerHTML = `
             <h3>Restore from Backup</h3>
             <p>Backup made ${escapeBackupHtml(exportedLabel)}: ${escapeBackupHtml(describeBackupCounts(backupCounts))}.</p>
-            <p class="restoreSuccess">Everything in this backup is already on this device. Nothing needs to be restored.</p>
+            <p class="restoreSuccess">${
+                plan.heldBackGames
+                    ? "Nothing else in this backup needs to be restored now."
+                    : "Everything in this backup is already on this device. Nothing needs to be restored."
+            }</p>
+            ${heldBackSection}
             ${liveGameSection}
             <div class="formActions">
                 <button class="cancelButton" type="button" data-restore-action="close">
@@ -938,6 +1024,7 @@ function renderRestoreReview(plan) {
         </ul>
 
         ${conflictSection}
+        ${heldBackSection}
         ${liveGameSection}
 
         <h4>Step 1: Save a safety backup of this device</h4>
