@@ -222,33 +222,282 @@ function describeBackupCounts(counts) {
 }
 
 // ---------- Validation ----------
+//
+// Each team, game and game in progress in a backup is checked on its own.
+// A damaged one is held back (not restored) and listed with the reason;
+// everything else restores as usual. Nothing is ever repaired or changed:
+// an item is restored exactly as it is in the file, or not at all.
+//
+// Only data Court94 itself never saves is held back: data that crashes the
+// Live Tracker, Summary or Reports, or that corrupts statistics (for example
+// a count saved as text, so that one more rebound turns "5" into "51").
+// Everything any earlier version of Court94 saved is accepted, including:
+//   - shooting stats saved as a single number (August 2026), not {made, attempted}
+//   - games and teams without the fields added later (game type, season,
+//     starters, period stats, scoring log, substitutions, school name...)
+//   - players without a jersey number; jersey numbers saved as numbers
+//   - blank scores; scores typed as negative or decimal numbers
+//   - unknown statistic names, game types and dates; more made than attempted
+// Fields that newer versions may add are kept untouched, except that a
+// game's "notes" (a planned feature) must be text.
+//
+// The same checks are meant to guard data downloaded by cloud sync later.
+
+// No real count comes anywhere near this in one game.
+const BACKUP_MAX_COUNT = 100000;
+
+// Names that must never be used as an ID or a statistic name.
+const BACKUP_RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isReservedKey(value) {
+    return BACKUP_RESERVED_KEYS.has(value);
+}
+
+function isMissing(value) {
+    return value === undefined || value === null;
+}
+
+function isOptionalText(value) {
+    return isMissing(value) || typeof value === "string";
+}
+
+function isOptionalList(value) {
+    return isMissing(value) || Array.isArray(value);
+}
+
+function isOptionalObject(value) {
+    return isMissing(value) || isPlainObject(value);
+}
+
+// Counts are never negative: every Undo in every version stops at 0.
+function isBackupCount(value) {
+    return (
+        typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= 0 &&
+        value <= BACKUP_MAX_COUNT
+    );
+}
+
+// A count, or a shooting stat {made, attempted}.
+function isBackupStatValue(value) {
+    return (
+        isBackupCount(value) ||
+        (isPlainObject(value) &&
+            isBackupCount(value.made) &&
+            isBackupCount(value.attempted))
+    );
+}
+
+// A saved score: a number, or blank ("" or missing) when none was entered.
+function isBackupScore(value) {
+    return (
+        isMissing(value) ||
+        value === "" ||
+        (typeof value === "number" && Number.isFinite(value))
+    );
+}
+
+// One set of statistics: { statName: count or {made, attempted} }.
+function getStatsProblem(stats, what) {
+    if (!isPlainObject(stats)) {
+        return `${what} are not in the expected format`;
+    }
+
+    for (const [statKey, value] of Object.entries(stats)) {
+        if (isReservedKey(statKey)) {
+            return `${what} use a name Court94 never uses ("${statKey}")`;
+        }
+
+        if (!isBackupStatValue(value)) {
+            return `${what} include a value that isn't a valid number ("${statKey}")`;
+        }
+    }
+
+    return null;
+}
+
+// { playerId: statistics }
+function getPlayerStatsProblem(statsById, what) {
+    if (!isPlainObject(statsById)) {
+        return `${what} are not in the expected format`;
+    }
+
+    for (const [playerId, stats] of Object.entries(statsById)) {
+        if (isReservedKey(playerId)) {
+            return `${what} use a player ID Court94 never uses ("${playerId}")`;
+        }
+
+        const problem = getStatsProblem(stats, what);
+
+        if (problem) {
+            return problem;
+        }
+    }
+
+    return null;
+}
+
+// { period: something }, checked with checkPeriod. Missing is allowed
+// (older games have no period statistics).
+function getByPeriodProblem(byPeriod, what, checkPeriod) {
+    if (isMissing(byPeriod)) {
+        return null;
+    }
+
+    if (!isPlainObject(byPeriod)) {
+        return `${what} are not in the expected format`;
+    }
+
+    for (const [period, value] of Object.entries(byPeriod)) {
+        if (isReservedKey(period)) {
+            return `${what} use a period name Court94 never uses ("${period}")`;
+        }
+
+        const problem = checkPeriod(value, what);
+
+        if (problem) {
+            return problem;
+        }
+    }
+
+    return null;
+}
+
+// The statistics, lists and text shared by saved games and the game in
+// progress. Newer fields are only checked when they are present.
+function getGameContentProblem(game) {
+    if (!isNonEmptyString(game.teamId) || isReservedKey(game.teamId)) {
+        return "it is missing its team";
+    }
+
+    const textFields = [
+        "opponent",
+        "gameDate",
+        "season",
+        "gameType",
+        "location",
+        "gameFormat",
+        "shootingCoverage",
+        "completedAt",
+        "notes"
+    ];
+
+    for (const field of textFields) {
+        if (!isOptionalText(game[field])) {
+            return `its ${field} isn't text`;
+        }
+    }
+
+    if (!isBackupScore(game.teamScore) || !isBackupScore(game.opponentScore)) {
+        return "its final score isn't a number";
+    }
+
+    const statProblem =
+        getStatsProblem(game.teamStats, "its team statistics") ||
+        getPlayerStatsProblem(game.playerStatsById, "its player statistics") ||
+        getByPeriodProblem(
+            game.teamStatsByPeriod,
+            "its team statistics by period",
+            getStatsProblem
+        ) ||
+        getByPeriodProblem(
+            game.playerStatsByPeriod,
+            "its player statistics by period",
+            getPlayerStatsProblem
+        ) ||
+        (isMissing(game.unknownShooterStats)
+            ? null
+            : getStatsProblem(
+                  game.unknownShooterStats,
+                  "its unknown-shooter statistics"
+              )) ||
+        getByPeriodProblem(
+            game.unknownShooterStatsByPeriod,
+            "its unknown-shooter statistics by period",
+            getStatsProblem
+        );
+
+    if (statProblem) {
+        return statProblem;
+    }
+
+    const listFields = [
+        "gameStarters",
+        "subbedInPlayerIds",
+        "selectedTeamStats",
+        "selectedPlayerStats",
+        "scoringTracking"
+    ];
+
+    for (const field of listFields) {
+        if (!isOptionalList(game[field])) {
+            return `its ${field} isn't a list`;
+        }
+    }
+
+    if (!isMissing(game.scoringLog)) {
+        const log = game.scoringLog;
+
+        if (
+            !isPlainObject(log) ||
+            !Array.isArray(log.lineups) ||
+            !log.lineups.every(Array.isArray) ||
+            !Array.isArray(log.events) ||
+            !log.events.every(isPlainObject)
+        ) {
+            return "its lineup scoring log is damaged";
+        }
+    }
+
+    return null;
+}
 
 function getTeamProblem(team) {
     if (!isPlainObject(team)) {
-        return "a team entry is not in the expected format";
+        return "it is not in the expected format";
     }
 
-    if (!isNonEmptyString(team.id)) {
-        return "a team is missing its ID";
+    if (!isNonEmptyString(team.id) || isReservedKey(team.id)) {
+        return "it is missing its ID";
     }
 
     if (typeof team.teamName !== "string") {
-        return "a team is missing its name";
+        return "it is missing its name";
+    }
+
+    if (!isOptionalText(team.schoolName) || !isOptionalText(team.season)) {
+        return "its school name or season isn't text";
     }
 
     if (!Array.isArray(team.roster)) {
-        return `team "${team.teamName}" is missing its roster`;
+        return "it is missing its roster";
     }
 
     const playerIds = new Set();
 
     for (const player of team.roster) {
-        if (!isPlainObject(player) || !isNonEmptyString(player.id)) {
-            return `team "${team.teamName}" has a player without an ID`;
+        if (
+            !isPlainObject(player) ||
+            !isNonEmptyString(player.id) ||
+            isReservedKey(player.id)
+        ) {
+            return "it has a player without a valid ID";
         }
 
         if (playerIds.has(player.id)) {
-            return `team "${team.teamName}" lists the same player twice`;
+            return "it lists the same player twice";
+        }
+
+        if (!isOptionalText(player.name)) {
+            return "a player's name isn't text";
+        }
+
+        if (
+            !isOptionalText(player.number) &&
+            !(typeof player.number === "number" && Number.isFinite(player.number))
+        ) {
+            return "a player's jersey number isn't text or a number";
         }
 
         playerIds.add(player.id);
@@ -258,7 +507,7 @@ function getTeamProblem(team) {
         !Array.isArray(team.selectedTeamStats) ||
         !Array.isArray(team.selectedPlayerStats)
     ) {
-        return `team "${team.teamName}" is missing its stat choices`;
+        return "it is missing its stat choices";
     }
 
     return null;
@@ -266,25 +515,21 @@ function getTeamProblem(team) {
 
 function getGameProblem(game) {
     if (!isPlainObject(game)) {
-        return "a game entry is not in the expected format";
+        return "it is not in the expected format";
     }
 
-    if (!isNonEmptyString(game.id)) {
-        return "a game is missing its ID";
-    }
-
-    if (!isNonEmptyString(game.teamId)) {
-        return `the game vs ${game.opponent || "an unknown opponent"} is missing its team`;
+    if (!isNonEmptyString(game.id) || isReservedKey(game.id)) {
+        return "it is missing its ID";
     }
 
     if (
         !isPlainObject(game.teamStats) ||
         !isPlainObject(game.playerStatsById)
     ) {
-        return `the game vs ${game.opponent || "an unknown opponent"} is missing its statistics`;
+        return "it is missing its statistics";
     }
 
-    return null;
+    return getGameContentProblem(game);
 }
 
 function getLiveGameProblem(liveGame) {
@@ -292,14 +537,10 @@ function getLiveGameProblem(liveGame) {
         !isPlainObject(liveGame) ||
         !isPlainObject(liveGame.liveGameState)
     ) {
-        return "the game in progress is not in the expected format";
+        return "it is not in the expected format";
     }
 
     const state = liveGame.liveGameState;
-
-    if (!isNonEmptyString(state.teamId)) {
-        return "the game in progress is missing its team";
-    }
 
     if (
         !isPlainObject(state.teamStats) ||
@@ -307,25 +548,91 @@ function getLiveGameProblem(liveGame) {
         !isPlainObject(state.teamStatsByPeriod) ||
         !isPlainObject(state.playerStatsByPeriod)
     ) {
-        return "the game in progress is missing its statistics";
+        return "it is missing its statistics";
     }
 
     if (
         !Array.isArray(state.currentFive) ||
         !isNonEmptyString(state.period)
     ) {
-        return "the game in progress is missing its lineup or period";
+        return "it is missing its lineup or period";
     }
 
     if (
-        liveGame.liveActionHistory !== undefined &&
-        liveGame.liveActionHistory !== null &&
-        !Array.isArray(liveGame.liveActionHistory)
+        !isOptionalText(state.completedGameId) ||
+        isReservedKey(state.completedGameId)
     ) {
-        return "the game in progress has an unreadable Undo history";
+        return "its game ID isn't valid";
     }
 
-    return null;
+    if (!isOptionalList(state.playerDisplayOrder)) {
+        return "its player order isn't a list";
+    }
+
+    if (!isOptionalObject(state.summaryDraft)) {
+        return "its unfinished summary is damaged";
+    }
+
+    if (
+        !isOptionalList(liveGame.liveActionHistory) ||
+        !(liveGame.liveActionHistory || []).every(isPlainObject)
+    ) {
+        return "its Undo history is damaged";
+    }
+
+    if (
+        !isOptionalText(liveGame.selectedLivePlayerId) ||
+        !isOptionalText(liveGame.selectedTeamId) ||
+        !isOptionalObject(liveGame.currentGameSetup)
+    ) {
+        return "its game setup is damaged";
+    }
+
+    return getGameContentProblem(state);
+}
+
+// A short, safe description of an item that may be damaged (any field may
+// be missing or the wrong type).
+function getSafeBackupText(value) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+        return String(value);
+    }
+
+    if (typeof value !== "string") {
+        return "";
+    }
+
+    const text = value.trim();
+
+    return text.length > 60 ? `${text.slice(0, 57)}...` : text;
+}
+
+function describeDamagedTeam(team) {
+    if (!isPlainObject(team)) {
+        return "Team (unreadable)";
+    }
+
+    const name =
+        [getSafeBackupText(team.schoolName), getSafeBackupText(team.teamName)]
+            .filter(Boolean)
+            .join(" — ") || "Unnamed team";
+    const season = getSafeBackupText(team.season);
+
+    return `Team: ${season ? `${name} (${season})` : name}`;
+}
+
+function describeDamagedGame(game, teamLookup, prefix = "Game") {
+    if (!isPlainObject(game)) {
+        return `${prefix} (unreadable)`;
+    }
+
+    const team = teamLookup.get(game.teamId);
+    const teamName =
+        (isPlainObject(team) && getSafeBackupText(team.teamName)) || "Team";
+    const opponent = getSafeBackupText(game.opponent) || "Opponent";
+    const date = getSafeBackupText(game.gameDate);
+
+    return `${prefix}: ${teamName} vs ${opponent}${date ? ` · ${date}` : ""}`;
 }
 
 function parseCourt94Backup(text) {
@@ -376,7 +683,6 @@ function parseCourt94Backup(text) {
 
     const backupTeams = backup.data.teams;
     const backupGames = backup.data.games;
-    const backupLiveGame = backup.data.liveGame;
 
     if (!Array.isArray(backupTeams) || !Array.isArray(backupGames)) {
         throw new BackupFileError(
@@ -384,26 +690,118 @@ function parseCourt94Backup(text) {
         );
     }
 
-    const problems = [
-        ...backupTeams.map(getTeamProblem),
-        ...backupGames.map(getGameProblem),
-        backupLiveGame == null ? null : getLiveGameProblem(backupLiveGame)
-    ].filter(Boolean);
+    // Each team and game is checked separately (sortBackupRecords), so one
+    // damaged item doesn't stop the rest from being restored.
+    return backup;
+}
 
-    if (problems.length > 0) {
-        const extra =
-            problems.length > 3
-                ? ` (and ${problems.length - 3} more)`
-                : "";
+// Splits a backup into the items that can be restored and the damaged ones
+// that are held back, each with its reason:
+//   - an item identical to the one already on this device changes nothing,
+//     so it is never called damaged;
+//   - a game (or game in progress) whose team is held back is held back too,
+//     so no game is left without its team or pointing at players that
+//     weren't restored.
+function sortBackupRecords(backup, currentTeams, currentGames) {
+    const sameAsDevice = (currentList) => {
+        const currentById = new Map();
 
-        throw new BackupFileError(
-            `This backup contains damaged or unexpected data, so nothing was restored: ${problems
-                .slice(0, 3)
-                .join("; ")}${extra}.`
-        );
+        currentList.forEach((item) => {
+            if (isPlainObject(item) && !currentById.has(item.id)) {
+                currentById.set(item.id, stableStringify(item));
+            }
+        });
+
+        return (item) =>
+            isPlainObject(item) &&
+            currentById.get(item.id) === stableStringify(item);
+    };
+
+    const teamOnDevice = sameAsDevice(currentTeams);
+    const gameOnDevice = sameAsDevice(currentGames);
+
+    const teamLookup = new Map();
+
+    [...backup.data.teams, ...currentTeams].forEach((team) => {
+        if (isPlainObject(team) && typeof team.id === "string") {
+            teamLookup.set(team.id, team);
+        }
+    });
+
+    const damaged = [];
+    const teams = [];
+    const damagedTeamIds = new Set();
+
+    backup.data.teams.forEach((team) => {
+        const problem = teamOnDevice(team) ? null : getTeamProblem(team);
+
+        if (problem) {
+            damaged.push({
+                kind: "team",
+                label: describeDamagedTeam(team),
+                reason: problem
+            });
+
+            if (isPlainObject(team) && typeof team.id === "string") {
+                damagedTeamIds.add(team.id);
+            }
+        } else {
+            teams.push(team);
+        }
+    });
+
+    // A team is missing only if no undamaged copy of it is being restored.
+    teams.forEach((team) => damagedTeamIds.delete(team.id));
+
+    const teamHeldBack = (teamId) => damagedTeamIds.has(teamId);
+    const teamReason = "its team in this backup is damaged and isn't being restored";
+
+    const games = [];
+
+    backup.data.games.forEach((game) => {
+        let problem = null;
+
+        if (!gameOnDevice(game)) {
+            problem =
+                getGameProblem(game) ||
+                (teamHeldBack(game.teamId) ? teamReason : null);
+        }
+
+        if (problem) {
+            damaged.push({
+                kind: "game",
+                label: describeDamagedGame(game, teamLookup),
+                reason: problem
+            });
+        } else {
+            games.push(game);
+        }
+    });
+
+    let liveGame = null;
+
+    if (!isMissing(backup.data.liveGame)) {
+        const snapshot = backup.data.liveGame;
+        const problem =
+            getLiveGameProblem(snapshot) ||
+            (teamHeldBack(snapshot.liveGameState.teamId) ? teamReason : null);
+
+        if (problem) {
+            damaged.push({
+                kind: "liveGame",
+                label: describeDamagedGame(
+                    snapshot?.liveGameState,
+                    teamLookup,
+                    "Game in progress"
+                ),
+                reason: problem
+            });
+        } else {
+            liveGame = snapshot;
+        }
     }
 
-    return backup;
+    return { teams, games, liveGame, damaged };
 }
 
 // ---------- Restore planning ----------
@@ -457,8 +855,12 @@ function analyzeCourt94Backup(backup) {
     const currentTeams = readStoredList(STORAGE_KEY);
     const currentGames = readStoredList(GAMES_STORAGE_KEY);
 
-    const teamChanges = compareRecords(currentTeams, backup.data.teams);
-    const gameChanges = compareRecords(currentGames, backup.data.games);
+    // Damaged items are left out here, before anything is compared, so they
+    // can never be added or replace anything on this device.
+    const sorted = sortBackupRecords(backup, currentTeams, currentGames);
+
+    const teamChanges = compareRecords(currentTeams, sorted.teams);
+    const gameChanges = compareRecords(currentGames, sorted.games);
 
     // The game in progress may be in another Court94 tab or window, so the
     // saved game-in-progress is checked as well as this page's own.
@@ -508,8 +910,8 @@ function analyzeCourt94Backup(backup) {
 
     let liveGame = null;
 
-    if (backup.data.liveGame) {
-        const state = backup.data.liveGame.liveGameState;
+    if (sorted.liveGame) {
+        const state = sorted.liveGame.liveGameState;
         const backupLiveGameId = getGameIdOf(state);
         let blockedReason = null;
 
@@ -545,7 +947,7 @@ function analyzeCourt94Backup(backup) {
         });
 
         liveGame = {
-            snapshot: backup.data.liveGame,
+            snapshot: sorted.liveGame,
             blockedReason,
             possibleDuplicate
         };
@@ -556,6 +958,8 @@ function analyzeCourt94Backup(backup) {
         originalRaw,
         currentTeams,
         currentGames,
+        restorableTeams: sorted.teams,
+        damaged: sorted.damaged,
         teamChanges,
         gameChanges,
         orphanGames,
@@ -756,6 +1160,7 @@ function applyCourt94Restore(plan, choices = {}) {
         skippedTeams: plan.teamChanges.same.length,
         skippedGames: plan.gameChanges.same.length,
         liveGameRestored: restoreLiveGame,
+        damaged: plan.damaged,
         safetyCopySaved
     };
 }
@@ -869,12 +1274,46 @@ function renderConflictRows(conflicts, kind, teamLookup) {
         .join("");
 }
 
+// The damaged items held back from a restore, with the reasons.
+function renderDamagedItems(damaged) {
+    const shown = damaged.slice(0, 25);
+    const more = damaged.length - shown.length;
+
+    return `
+        <ul class="restoreList">
+            ${shown
+                .map(
+                    (item) =>
+                        `<li><strong>${escapeBackupHtml(item.label)}</strong>: ${escapeBackupHtml(item.reason)}.</li>`
+                )
+                .join("")}
+            ${more > 0 ? `<li>…and ${escapeBackupHtml(countLabel(more, "more item"))}.</li>` : ""}
+        </ul>
+    `;
+}
+
+function renderDamagedSection(damaged) {
+    if (!damaged.length) {
+        return "";
+    }
+
+    return `
+        <h4>Can't be restored (damaged)</h4>
+        <p class="restoreWarning">
+            ${escapeBackupHtml(countLabel(damaged.length, "item"))} in this backup ${damaged.length === 1 ? "is" : "are"} damaged, so ${damaged.length === 1 ? "it" : "they"} will not be restored.
+            ${damaged.length === 1 ? "It" : "They"} can't add to or replace anything on this device. The backup file itself is not changed.
+        </p>
+        ${renderDamagedItems(damaged)}
+    `;
+}
+
 function renderRestoreReview(plan) {
     const panel = getRestorePanel();
     const { backup, teamChanges, gameChanges, liveGame } = plan;
+    const damaged = plan.damaged || [];
 
     const teamLookup = new Map(
-        [...backup.data.teams, ...plan.currentTeams].map((team) => [
+        [...plan.restorableTeams, ...plan.currentTeams].map((team) => [
             team.id,
             team
         ])
@@ -922,6 +1361,12 @@ function renderRestoreReview(plan) {
     if (duplicates) {
         summaryItems.push(
             `Ignore ${countLabel(duplicates, "duplicate copy", "duplicate copies")} inside the backup file`
+        );
+    }
+
+    if (damaged.length) {
+        summaryItems.push(
+            `Leave out ${countLabel(damaged.length, "damaged item")} (listed below)`
         );
     }
 
@@ -990,10 +1435,13 @@ function renderRestoreReview(plan) {
             <h3>Restore from Backup</h3>
             <p>Backup made ${escapeBackupHtml(exportedLabel)}: ${escapeBackupHtml(describeBackupCounts(backupCounts))}.</p>
             <p class="restoreSuccess">${
-                plan.heldBackGames
-                    ? "Nothing else in this backup needs to be restored now."
-                    : "Everything in this backup is already on this device. Nothing needs to be restored."
+                damaged.length
+                    ? "Nothing else in this backup can be restored. Nothing on this device was changed."
+                    : plan.heldBackGames
+                        ? "Nothing else in this backup needs to be restored now."
+                        : "Everything in this backup is already on this device. Nothing needs to be restored."
             }</p>
+            ${renderDamagedSection(damaged)}
             ${heldBackSection}
             ${liveGameSection}
             <div class="formActions">
@@ -1023,6 +1471,7 @@ function renderRestoreReview(plan) {
             <li>Nothing on this device will be deleted.</li>
         </ul>
 
+        ${renderDamagedSection(damaged)}
         ${conflictSection}
         ${heldBackSection}
         ${liveGameSection}
@@ -1132,12 +1581,31 @@ function renderRestoreResult(result) {
         lines.push("The game in progress was restored.");
     }
 
+    const damaged = result.damaged || [];
+
+    if (damaged.length) {
+        lines.push(
+            `Not restored because ${damaged.length === 1 ? "it is" : "they are"} damaged: ${countLabel(damaged.length, "item")} (listed below).`
+        );
+    }
+
     panel.innerHTML = `
         <h3>Restore Complete</h3>
         <p class="restoreSuccess">Your backup was restored. Nothing on this device was deleted.</p>
         <ul class="restoreList">
             ${lines.map((line) => `<li>${escapeBackupHtml(line)}</li>`).join("")}
         </ul>
+        ${
+            damaged.length
+                ? `
+                    <h4>Not restored (damaged)</h4>
+                    <p class="formNote restoreNote">
+                        These items are still in the backup file, unchanged. Nothing on this device was changed by them.
+                    </p>
+                    ${renderDamagedItems(damaged)}
+                `
+                : ""
+        }
         <p class="formNote restoreNote">
             Keep your safety backup file until you've checked your teams and games.
         </p>
@@ -1181,7 +1649,7 @@ function confirmAndApplyRestore() {
     );
 
     const teamLookup = new Map(
-        [...plan.backup.data.teams, ...plan.currentTeams].map((team) => [
+        [...plan.restorableTeams, ...plan.currentTeams].map((team) => [
             team.id,
             team
         ])
