@@ -41,6 +41,17 @@
   - Keep this feature optional.
   - Treat the official scorebook as authoritative.
   - Consider future Excel import of previous season totals.
+- [ ] **Game Notes (requested by the owner, December 2026; not yet approved for building).**
+  - An optional notes box directly above the Save Game button on the final Game Summary page.
+  - Notes can be added or edited after a game has been saved.
+  - Notes must work offline and be included in backups and, later, cloud sync.
+  - Planned data shape: one text field `notes` on the game (kept with the game in progress until it is saved). Backup validation already requires `notes` to be text.
+- [ ] **Edit Completed Games (requested by the owner, December 2026; not yet approved for building).**
+  - Coaches can return to a saved game and correct statistics and game information.
+  - The permanent game ID is kept; the edited game replaces the saved one with the same ID.
+  - Season reports and averages update automatically (they are calculated from saved games).
+  - Linked statistics (for example player points and team field goals, period totals) and lineup plus/minus data must stay consistent; the editing rules need their own specification and approval first.
+  - Keep the previous version so a mistaken edit can be undone. The planned cloud database already keeps every revision and refuses edits made from an older version.
 - [ ] **Demo vs Team Edition behavior.** Audit whether the intended three-completed-game demo limit is implemented and reliable. Avoid changing plans or pricing without approval.
 
 ## Suggested order for the first paid Claude Code session
