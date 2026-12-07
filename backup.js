@@ -1947,7 +1947,7 @@ function restoreFromRecentlyDeleted(kind, id) {
 
     return kind === "team"
         ? `Restored ${describeDeletedEntry(entry)}${groupGames.length ? ` and ${countLabel(groupGames.length, "game")}` : ""}.`
-        : `Restored ${describeDeletedEntry(entry)}.`;
+        : `Restored ${describeDeletedEntry(entry, new Map(currentTeams.map((team) => [team.id, team])))}.`;
 }
 
 function describeDeletedEntry(entry, teamLookup = new Map()) {
