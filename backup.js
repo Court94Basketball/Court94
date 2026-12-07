@@ -90,6 +90,7 @@ function readRawCourt94Storage() {
         teams: localStorage.getItem(STORAGE_KEY),
         games: localStorage.getItem(GAMES_STORAGE_KEY),
         liveGame: localStorage.getItem(LIVE_GAME_STORAGE_KEY),
+        deleted: localStorage.getItem(DELETED_STORAGE_KEY),
         preRestore: localStorage.getItem(PRE_RESTORE_STORAGE_KEY)
     };
 }
@@ -107,6 +108,7 @@ function restoreRawCourt94Storage(raw) {
         [STORAGE_KEY, raw.teams],
         [GAMES_STORAGE_KEY, raw.games],
         [LIVE_GAME_STORAGE_KEY, raw.liveGame],
+        [DELETED_STORAGE_KEY, raw.deleted ?? null],
         [PRE_RESTORE_STORAGE_KEY, raw.preRestore]
     ].forEach(([storageKey, value]) => {
         try {
@@ -157,10 +159,23 @@ function getLiveGameSnapshot() {
     );
 }
 
+// Recently Deleted goes into backups too (data.deleted), with each item's
+// original deletion date, so a restore onto a wiped iPad keeps it, and keeps
+// deleted items deleted. Older versions of Court94 ignore data.deleted.
+function getDeletedForBackup() {
+    try {
+        return { deleted: readDeletedStore().items };
+    } catch (error) {
+        // Never lose it: an unreadable list goes into the file exactly as stored.
+        return { deleted: [], deletedUnreadable: localStorage.getItem(DELETED_STORAGE_KEY) };
+    }
+}
+
 function buildCourt94Backup() {
     const backupTeams = readStoredList(STORAGE_KEY);
     const backupGames = readStoredList(GAMES_STORAGE_KEY);
     const liveGame = getLiveGameSnapshot();
+    const deleted = getDeletedForBackup();
 
     return {
         app: BACKUP_APP_NAME,
@@ -169,12 +184,14 @@ function buildCourt94Backup() {
         counts: {
             teams: backupTeams.length,
             games: backupGames.length,
-            gameInProgress: Boolean(liveGame)
+            gameInProgress: Boolean(liveGame),
+            recentlyDeleted: deleted.deleted.filter((item) => item?.record).length
         },
         data: {
             teams: backupTeams,
             games: backupGames,
-            liveGame
+            liveGame,
+            ...deleted
         }
     };
 }
@@ -804,6 +821,188 @@ function sortBackupRecords(backup, currentTeams, currentGames) {
     return { teams, games, liveGame, damaged };
 }
 
+function deletedKey(kind, id) {
+    return `${kind}:${String(id)}`;
+}
+
+// Backup items that were deleted on this device (still in Recently Deleted,
+// or deleted more than 30 days ago) are not restored, nor are games whose
+// team was deleted here, so an older backup can't bring them back unnoticed.
+// "anyway": the ones the coach may still choose to restore from the backup,
+// because Recently Deleted no longer has them (more than 30 days ago) and
+// their team will be on this device. Items still in Recently Deleted are
+// restored from there instead (that copy is the newer one).
+function sortDeletedOnDevice(sorted, deviceDeleted, currentTeams, currentGames) {
+    const deletedHere = new Map();
+
+    deviceDeleted.items.forEach((entry) => {
+        if (!getDeletedEntryProblem(entry)) {
+            deletedHere.set(deletedKey(entry.kind, entry.id), entry);
+        }
+    });
+
+    const activeTeamIds = new Set(currentTeams.map((team) => team.id));
+    const activeGameIds = new Set(currentGames.map((game) => String(game.id)));
+    const isTeamDeleted = (teamId) =>
+        !activeTeamIds.has(teamId) && deletedHere.has(deletedKey("team", teamId));
+    const isGameDeleted = (gameId) =>
+        !activeGameIds.has(String(gameId)) && deletedHere.has(deletedKey("game", gameId));
+
+    const kept = [];
+    const teams = sorted.teams.filter((team) => {
+        if (!isTeamDeleted(team.id)) {
+            return true;
+        }
+
+        kept.push({ kind: "team", record: team, entry: deletedHere.get(deletedKey("team", team.id)) });
+        return false;
+    });
+
+    const games = sorted.games.filter((game) => {
+        const ownDeleted = isGameDeleted(game.id);
+        const teamDeleted = !activeGameIds.has(String(game.id)) && isTeamDeleted(game.teamId);
+
+        if (!ownDeleted && !teamDeleted) {
+            return true;
+        }
+
+        kept.push({
+            kind: "game",
+            record: game,
+            entry: ownDeleted ? deletedHere.get(deletedKey("game", game.id)) : null,
+            teamEntry: teamDeleted ? deletedHere.get(deletedKey("team", game.teamId)) : null
+        });
+        return false;
+    });
+
+    const anywayTeams = kept.filter((item) => item.kind === "team" && !item.entry.record);
+    const willHaveTeam = new Set([
+        ...activeTeamIds,
+        ...teams.map((team) => team.id),
+        ...anywayTeams.map((item) => item.record.id)
+    ]);
+    const anywayGames = kept.filter(
+        (item) =>
+            item.kind === "game" &&
+            !item.entry?.record &&
+            !item.teamEntry?.record &&
+            willHaveTeam.has(item.record.teamId)
+    );
+
+    return {
+        teams,
+        games,
+        kept,
+        anyway: [...anywayTeams, ...anywayGames],
+        isTeamDeleted,
+        isGameDeleted
+    };
+}
+
+// The backup's own Recently Deleted entries; damaged ones are held back.
+function sortIncomingDeleted(backup, damaged) {
+    const incoming = backup.data.deleted;
+
+    if (isMissing(incoming)) {
+        return [];
+    }
+
+    if (!Array.isArray(incoming)) {
+        damaged.push({
+            kind: "deleted",
+            label: "Recently Deleted (in this backup)",
+            reason: "it is not in the expected format"
+        });
+        return [];
+    }
+
+    return incoming.filter((entry) => {
+        const problem = getDeletedEntryProblem(entry);
+
+        if (problem) {
+            damaged.push({
+                kind: "deleted",
+                label: `Recently Deleted: ${
+                    entry?.kind === "team"
+                        ? describeDamagedTeam(entry?.record).replace(/^Team: /, "Team ")
+                        : describeDamagedGame(entry?.record, new Map()).replace(/^Game: /, "Game ")
+                }`,
+                reason: problem
+            });
+            return false;
+        }
+
+        return true;
+    });
+}
+
+// Merges a backup's Recently Deleted into this device's. Never extends or
+// restarts the 30 days: an item keeps the EARLIEST deletion date known, and
+// one deleted more than 30 days ago arrives as a marker only. Items that are
+// on this device (or are being restored) are left out: restoring never
+// deletes anything here.
+function mergeDeletedEntries(deviceItems, incomingItems, activeTeamIds, activeGameIds, now = Date.now()) {
+    const items = deviceItems.map((entry) => (isPlainObject(entry) ? { ...entry } : entry));
+    const index = new Map();
+
+    items.forEach((entry) => {
+        if (!getDeletedEntryProblem(entry)) {
+            index.set(deletedKey(entry.kind, entry.id), entry);
+        }
+    });
+
+    let added = 0;
+
+    incomingItems.forEach((entry) => {
+        const isActive =
+            entry.kind === "team"
+                ? activeTeamIds.has(entry.id)
+                : activeGameIds.has(String(entry.id)) ||
+                  (entry.deletedWithTeam && activeTeamIds.has(entry.deletedWithTeam));
+
+        if (isActive) {
+            return;
+        }
+
+        const existing = index.get(deletedKey(entry.kind, entry.id));
+
+        if (existing) {
+            if (getDeletedTime(entry) < getDeletedTime(existing)) {
+                existing.deletedAt = entry.deletedAt;
+            }
+
+            return;
+        }
+
+        const copy = {
+            ...entry,
+            record: isDeletedEntryExpired(entry, now) ? null : entry.record ?? null
+        };
+
+        items.push(copy);
+        index.set(deletedKey(copy.kind, copy.id), copy);
+
+        if (copy.record) {
+            added += 1;
+        }
+    });
+
+    return { items, added };
+}
+
+function countNewDeletedEntries(incoming, deviceDeleted, currentTeams, currentGames, teamChanges, gameChanges) {
+    if (!incoming.length) {
+        return 0;
+    }
+
+    return mergeDeletedEntries(
+        deviceDeleted.items,
+        incoming,
+        new Set([...currentTeams, ...teamChanges.add].map((team) => team.id)),
+        new Set([...currentGames, ...gameChanges.add].map((game) => String(game.id)))
+    ).added;
+}
+
 // ---------- Restore planning ----------
 
 function compareRecords(currentList, backupList) {
@@ -859,8 +1058,13 @@ function analyzeCourt94Backup(backup) {
     // can never be added or replace anything on this device.
     const sorted = sortBackupRecords(backup, currentTeams, currentGames);
 
-    const teamChanges = compareRecords(currentTeams, sorted.teams);
-    const gameChanges = compareRecords(currentGames, sorted.games);
+    // Items deleted on this device stay deleted (see sortDeletedOnDevice).
+    const deviceDeleted = readDeletedStore();
+    const onDevice = sortDeletedOnDevice(sorted, deviceDeleted, currentTeams, currentGames);
+    const incomingDeleted = sortIncomingDeleted(backup, sorted.damaged);
+
+    const teamChanges = compareRecords(currentTeams, onDevice.teams);
+    const gameChanges = compareRecords(currentGames, onDevice.games);
 
     // The game in progress may be in another Court94 tab or window, so the
     // saved game-in-progress is checked as well as this page's own.
@@ -927,6 +1131,12 @@ function analyzeCourt94Backup(backup) {
         if (liveGameState || storedLiveState) {
             blockedReason =
                 "This device already has a game in progress, so the backup's game in progress will not be restored. The game on this device will not be changed.";
+        } else if (onDevice.isTeamDeleted(state.teamId)) {
+            blockedReason =
+                "This game's team was deleted on this device, so the game in progress will not be restored. To get the team back, use Settings → Recently Deleted.";
+        } else if (backupLiveGameId && onDevice.isGameDeleted(backupLiveGameId)) {
+            blockedReason =
+                "This game was finished, saved and later deleted on this device, so its unfinished copy will not be restored.";
         } else if (alreadySaved) {
             blockedReason =
                 "This game was already finished and saved, so the backup's unfinished copy will not be restored. The saved game will not be changed.";
@@ -960,6 +1170,18 @@ function analyzeCourt94Backup(backup) {
         currentGames,
         restorableTeams: sorted.teams,
         damaged: sorted.damaged,
+        deviceDeleted,
+        keptDeleted: onDevice.kept,
+        restorableDeleted: onDevice.anyway,
+        incomingDeleted,
+        incomingDeletedNew: countNewDeletedEntries(
+            incomingDeleted,
+            deviceDeleted,
+            currentTeams,
+            currentGames,
+            teamChanges,
+            gameChanges
+        ),
         teamChanges,
         gameChanges,
         orphanGames,
@@ -996,7 +1218,9 @@ function planHasChanges(plan) {
         plan.gameChanges.add.length ||
         plan.teamChanges.conflicts.length ||
         plan.gameChanges.conflicts.length ||
-        (plan.liveGame && !plan.liveGame.blockedReason)
+        (plan.liveGame && !plan.liveGame.blockedReason) ||
+        plan.restorableDeleted?.length ||
+        plan.incomingDeletedNew
     );
 }
 
@@ -1011,7 +1235,8 @@ function applyCourt94Restore(plan, choices = {}) {
     if (
         currentRaw.teams !== plan.originalRaw.teams ||
         currentRaw.games !== plan.originalRaw.games ||
-        currentRaw.liveGame !== plan.originalRaw.liveGame
+        currentRaw.liveGame !== plan.originalRaw.liveGame ||
+        currentRaw.deleted !== plan.originalRaw.deleted
     ) {
         throw new BackupFileError(
             "Court94 data on this device changed after the backup was reviewed. Nothing was restored. Please choose the backup file again."
@@ -1045,24 +1270,52 @@ function applyCourt94Restore(plan, choices = {}) {
             .map((conflict) => [conflict.id, conflict.backup])
     );
 
+    // Deleted on this device more than 30 days ago: restored from the backup
+    // only when the coach ticked the box for it.
+    const anyway = choices.restoreDeletedAnyway ? plan.restorableDeleted || [] : [];
+    const anywayTeams = anyway.filter((item) => item.kind === "team").map((item) => item.record);
+    const anywayGames = anyway.filter((item) => item.kind === "game").map((item) => item.record);
+
     const mergedTeams = [
         ...plan.currentTeams.map(
             (team) => teamsToReplace.get(team.id) || team
         ),
-        ...plan.teamChanges.add
+        ...plan.teamChanges.add,
+        ...anywayTeams
     ];
 
     const mergedGames = [
         ...plan.currentGames.map(
             (game) => gamesToReplace.get(game.id) || game
         ),
-        ...plan.gameChanges.add
+        ...plan.gameChanges.add,
+        ...anywayGames
     ];
+
+    // Recently Deleted: the backup's entries merged in, and the markers of
+    // anything restored anyway removed (it is on this device again).
+    const anywayKeys = new Set(anyway.map((item) => deletedKey(item.kind, item.record.id)));
+    const mergedDeleted = mergeDeletedEntries(
+        (plan.deviceDeleted?.items || []).filter(
+            (entry) => !(isPlainObject(entry) && anywayKeys.has(deletedKey(entry.kind, entry.id)))
+        ),
+        plan.incomingDeleted || [],
+        new Set(mergedTeams.map((team) => team.id)),
+        new Set(mergedGames.map((game) => String(game.id)))
+    );
+    const deletedText = deletedStoreText({
+        lastSeenAt: plan.deviceDeleted?.lastSeenAt || null,
+        items: mergedDeleted.items
+    });
 
     const writes = [
         [STORAGE_KEY, JSON.stringify(mergedTeams)],
         [GAMES_STORAGE_KEY, JSON.stringify(mergedGames)]
     ];
+
+    if (deletedText !== currentRaw.deleted) {
+        writes.push([DELETED_STORAGE_KEY, deletedText]);
+    }
 
     if (restoreLiveGame) {
         writes.push([
@@ -1081,7 +1334,8 @@ function applyCourt94Restore(plan, choices = {}) {
                 savedAt: new Date().toISOString(),
                 teams: currentRaw.teams,
                 games: currentRaw.games,
-                liveGame: currentRaw.liveGame
+                liveGame: currentRaw.liveGame,
+                deleted: currentRaw.deleted
             })
         );
         safetyCopySaved = true;
@@ -1094,7 +1348,7 @@ function applyCourt94Restore(plan, choices = {}) {
 
     try {
         writes.forEach(([storageKey, value]) => {
-            localStorage.setItem(storageKey, value);
+            writeRawStorageValue(storageKey, value);
         });
 
         writes.forEach(([storageKey, value]) => {
@@ -1161,6 +1415,9 @@ function applyCourt94Restore(plan, choices = {}) {
         skippedGames: plan.gameChanges.same.length,
         liveGameRestored: restoreLiveGame,
         damaged: plan.damaged,
+        keptDeleted: (plan.keptDeleted || []).length - anyway.length,
+        restoredDeleted: anyway.length,
+        addedToRecentlyDeleted: mergedDeleted.added,
         safetyCopySaved
     };
 }
@@ -1173,6 +1430,804 @@ function openRestoredLiveGame() {
     renderLiveGame();
     showScreen("liveGame");
 }
+
+// ---------- Recently Deleted ----------
+//
+// Deleting a team or a completed game MOVES it from court94Teams /
+// court94Games into court94Deleted. Every screen, report and the Live Tracker
+// keep reading the same two lists as before, so a deleted item can't appear
+// anywhere by mistake, and older Court94 versions (which don't know this key)
+// simply don't see deleted items.
+//
+// court94Deleted = { version: 1, lastSeenAt, items: [entry] }
+// entry = { kind: "team" | "game", id, deletedAt, record, groupId, deletedWithTeam }
+//   record          the item exactly as it was (null once the 30 days are over)
+//   groupId         one ID per Delete tap: a team and the games deleted with it
+//   deletedWithTeam the team's ID for games deleted together with their team
+//                   (null for a game deleted on its own)
+// After 30 days the full copy is removed but the entry stays as a small
+// marker, so an older backup can never bring the item back unnoticed.
+// IDs never change: an item is restored with the same team or game ID.
+//
+// Every change is written in a safe order and checked; if anything fails,
+// everything is put back. An item found both in a list and in Recently
+// Deleted (a crash between two writes) stays in the list: nothing is lost.
+
+const DELETED_STORAGE_KEY = "court94Deleted";
+const RECENTLY_DELETED_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RECENTLY_DELETED_MS = RECENTLY_DELETED_DAYS * DAY_MS;
+// The 30 days are counted on this device's clock from the moment of deleting.
+// When Court94 hasn't run for this long (a long break, or the clock jumped
+// ahead), nothing is removed on that opening; it can be on a later one.
+const DELETED_CLOCK_GAP_MS = 7 * DAY_MS;
+
+function getDeletedTime(entry) {
+    const time = Date.parse(entry?.deletedAt);
+
+    return Number.isFinite(time) ? time : null;
+}
+
+// Expired: more than 30 days since it was deleted, by this device's clock.
+// A deletion time in the future (the clock was turned back) never expires
+// early; it simply stays a little longer.
+function isDeletedEntryExpired(entry, now = Date.now()) {
+    const time = getDeletedTime(entry);
+
+    return time !== null && now - time >= RECENTLY_DELETED_MS;
+}
+
+function getDeletedDaysLeft(entry, now = Date.now()) {
+    const time = getDeletedTime(entry);
+
+    if (time === null) {
+        return RECENTLY_DELETED_DAYS;
+    }
+
+    return Math.min(
+        RECENTLY_DELETED_DAYS,
+        Math.max(1, Math.ceil((time + RECENTLY_DELETED_MS - now) / DAY_MS))
+    );
+}
+
+function getDeletedEntryProblem(entry) {
+    if (!isPlainObject(entry)) {
+        return "it is not in the expected format";
+    }
+
+    if (entry.kind !== "team" && entry.kind !== "game") {
+        return "it is not a team or a game";
+    }
+
+    if (!isNonEmptyString(entry.id) || isReservedKey(entry.id)) {
+        return "it is missing its ID";
+    }
+
+    if (getDeletedTime(entry) === null) {
+        return "its deletion date isn't valid";
+    }
+
+    if (
+        !isOptionalText(entry.groupId) ||
+        !isOptionalText(entry.deletedWithTeam)
+    ) {
+        return "it is not in the expected format";
+    }
+
+    if (isMissing(entry.record)) {
+        return null;
+    }
+
+    if (!isPlainObject(entry.record) || entry.record.id !== entry.id) {
+        return "its saved copy doesn't match it";
+    }
+
+    return entry.kind === "team"
+        ? getTeamProblem(entry.record)
+        : getGameProblem(entry.record);
+}
+
+// The Recently Deleted list on this device. Throws when it is there but
+// can't be read, so nothing is ever written over it.
+function readDeletedStore() {
+    const raw = localStorage.getItem(DELETED_STORAGE_KEY);
+
+    if (raw === null) {
+        return { version: 1, lastSeenAt: null, items: [] };
+    }
+
+    const store = JSON.parse(raw);
+
+    if (!isPlainObject(store) || !Array.isArray(store.items)) {
+        throw new Error("Recently Deleted can't be read.");
+    }
+
+    return {
+        version: 1,
+        lastSeenAt: typeof store.lastSeenAt === "string" ? store.lastSeenAt : null,
+        items: store.items
+    };
+}
+
+function deletedStoreText(store) {
+    return store.items.length || store.lastSeenAt
+        ? JSON.stringify({
+              version: 1,
+              lastSeenAt: store.lastSeenAt,
+              items: store.items
+          })
+        : null;
+}
+
+// position: where the item was in its list, so a restore puts it back in the
+// same place (some report sections list games in saved order).
+function makeDeletedEntry(kind, record, groupId, deletedWithTeam, deletedAt, position) {
+    return {
+        kind,
+        id: record.id,
+        deletedAt,
+        record,
+        groupId,
+        deletedWithTeam,
+        position
+    };
+}
+
+// Puts restored items back where they were. Games are saved in the order they
+// were finished, so a game goes back before the first game finished after it;
+// otherwise (teams, or games without a finish time) at its old position, or
+// at the end.
+function insertAtPositions(list, entries) {
+    const result = [...list];
+    const finishedAt = (item) =>
+        isPlainObject(item) && typeof item.completedAt === "string" ? item.completedAt : null;
+
+    entries
+        .slice()
+        .sort((a, b) => (Number.isInteger(a.position) ? a.position : Infinity) - (Number.isInteger(b.position) ? b.position : Infinity))
+        .forEach((entry) => {
+            const time = entry.kind === "game" ? finishedAt(entry.record) : null;
+            let at = -1;
+
+            if (time) {
+                at = result.findIndex((item) => {
+                    const other = finishedAt(item);
+                    return other !== null && other > time;
+                });
+            }
+
+            if (at < 0) {
+                at = time
+                    ? result.length
+                    : Number.isInteger(entry.position) && entry.position >= 0
+                        ? Math.min(entry.position, result.length)
+                        : result.length;
+            }
+
+            result.splice(at, 0, entry.record);
+        });
+
+    return result;
+}
+
+function readStorageText(storageKey) {
+    return localStorage.getItem(storageKey);
+}
+
+// Writes several values in order, reading each back. If any write fails,
+// every value is put back as it was and false is returned.
+function writeStorageChanges(changes) {
+    const previous = changes.map(([storageKey]) => [
+        storageKey,
+        readStorageText(storageKey)
+    ]);
+
+    try {
+        changes.forEach(([storageKey, text]) => {
+            if (text === null) {
+                localStorage.removeItem(storageKey);
+
+                if (localStorage.getItem(storageKey) !== null) {
+                    throw new Error(`Couldn't remove ${storageKey}`);
+                }
+            } else if (!writeStorageVerified(storageKey, text)) {
+                throw new Error(`Couldn't save ${storageKey}`);
+            }
+        });
+
+        return true;
+    } catch (error) {
+        console.error("Court94 couldn't save the change:", error);
+
+        previous
+            .slice()
+            .reverse()
+            .forEach(([storageKey, text]) => {
+                try {
+                    writeRawStorageValue(storageKey, text);
+                } catch (putBackError) {
+                    console.error(`Court94 couldn't put back ${storageKey}:`, putBackError);
+                }
+            });
+
+        return false;
+    }
+}
+
+// The game-save safety copy (safetycopy.js) keeps the games list together
+// with Recently Deleted, so a copy put back after a crash has both or neither.
+function copyDeletedChange() {
+    if (typeof copyGameSave === "function") {
+        copyGameSave();
+    }
+}
+
+function reloadTrackerLists() {
+    teams = loadTeams();
+    savedGames = loadGames();
+}
+
+function getGameInProgressTeamId() {
+    if (liveGameState) {
+        return liveGameState.teamId;
+    }
+
+    try {
+        return readStoredLiveGameState(localStorage.getItem(LIVE_GAME_STORAGE_KEY))?.teamId || null;
+    } catch (error) {
+        return null;
+    }
+}
+
+function getGameInProgressId() {
+    try {
+        return (
+            getGameIdOf(liveGameState) ||
+            getGameIdOf(readStoredLiveGameState(localStorage.getItem(LIVE_GAME_STORAGE_KEY)))
+        );
+    } catch (error) {
+        return getGameIdOf(liveGameState);
+    }
+}
+
+function getDeleteFailedMessage(name) {
+    return (
+        `Court94 couldn't delete ${name}, so it is still here and nothing was changed.\n\n` +
+        "This iPad's storage may be full. Go to Settings to check storage and download a backup."
+    );
+}
+
+// Delete Team (Teams list). The team and all its games go to Recently Deleted
+// together and come back together. Not allowed while the team has a game in
+// progress. Returns true when the team was deleted.
+function deleteTeamToRecentlyDeleted(teamId) {
+    let currentTeams;
+    let currentGames;
+    let store;
+
+    try {
+        currentTeams = readStoredList(STORAGE_KEY);
+        currentGames = readStoredList(GAMES_STORAGE_KEY);
+        store = readDeletedStore();
+    } catch (error) {
+        console.error("Court94 couldn't read the saved data:", error);
+        alert("Court94 couldn't read the saved data on this device, so nothing was deleted.");
+        return false;
+    }
+
+    const team = currentTeams.find((savedTeam) => savedTeam.id === teamId);
+
+    if (!team) {
+        return false;
+    }
+
+    const teamName = getSafeBackupText(team.teamName) || "this team";
+
+    if (getGameInProgressTeamId() === teamId) {
+        alert(
+            `${teamName} has a game in progress.\n\n` +
+            "Finish and save it, or delete it, before deleting the team."
+        );
+        return false;
+    }
+
+    const teamGames = currentGames.filter((game) => game.teamId === teamId);
+
+    const confirmed = confirm(
+        teamGames.length
+            ? `Delete ${teamName} and its ${countLabel(teamGames.length, "game")}?\n\n` +
+              `You can restore them from Settings → Recently Deleted for ${RECENTLY_DELETED_DAYS} days.`
+            : `Delete ${teamName}?\n\n` +
+              `You can restore it from Settings → Recently Deleted for ${RECENTLY_DELETED_DAYS} days.`
+    );
+
+    if (!confirmed) {
+        return false;
+    }
+
+    const deletedAt = new Date().toISOString();
+    const groupId = crypto.randomUUID();
+
+    store.items = [
+        ...store.items,
+        makeDeletedEntry("team", team, groupId, null, deletedAt, currentTeams.indexOf(team)),
+        ...teamGames.map((game) =>
+            makeDeletedEntry("game", game, groupId, teamId, deletedAt, currentGames.indexOf(game))
+        )
+    ];
+
+    // Recently Deleted first, then the lists: a crash in between leaves the
+    // items in both places, and the list copy wins (nothing lost).
+    const saved = writeStorageChanges([
+        [DELETED_STORAGE_KEY, deletedStoreText(store)],
+        [GAMES_STORAGE_KEY, JSON.stringify(currentGames.filter((game) => game.teamId !== teamId))],
+        [STORAGE_KEY, JSON.stringify(currentTeams.filter((savedTeam) => savedTeam.id !== teamId))]
+    ]);
+
+    reloadTrackerLists();
+
+    if (!saved) {
+        alert(getDeleteFailedMessage(teamName));
+        return false;
+    }
+
+    copyDeletedChange();
+    return true;
+}
+
+// Delete Game (bottom of a saved game's summary). Returns true when deleted.
+function deleteGameToRecentlyDeleted(gameId) {
+    let currentGames;
+    let currentTeams;
+    let store;
+
+    try {
+        currentGames = readStoredList(GAMES_STORAGE_KEY);
+        currentTeams = readStoredList(STORAGE_KEY);
+        store = readDeletedStore();
+    } catch (error) {
+        console.error("Court94 couldn't read the saved data:", error);
+        alert("Court94 couldn't read the saved data on this device, so nothing was deleted.");
+        return false;
+    }
+
+    const game = currentGames.find((savedGame) => String(savedGame.id) === String(gameId));
+
+    if (!game) {
+        return false;
+    }
+
+    const team = currentTeams.find((savedTeam) => savedTeam.id === game.teamId);
+    const name = `${getSafeBackupText(team?.teamName) || "Team"} vs ${
+        getSafeBackupText(game.opponent) || "Opponent"
+    }${game.gameDate ? ` (${getSafeBackupText(game.gameDate)})` : ""}`;
+
+    const confirmed = confirm(
+        `Delete the game ${name}?\n\n` +
+        "It will be removed from season reports. " +
+        `You can restore it from Settings → Recently Deleted for ${RECENTLY_DELETED_DAYS} days.`
+    );
+
+    if (!confirmed) {
+        return false;
+    }
+
+    store.items = [
+        ...store.items,
+        makeDeletedEntry("game", game, crypto.randomUUID(), null, new Date().toISOString(), currentGames.indexOf(game))
+    ];
+
+    const saved = writeStorageChanges([
+        [DELETED_STORAGE_KEY, deletedStoreText(store)],
+        [GAMES_STORAGE_KEY, JSON.stringify(currentGames.filter((savedGame) => savedGame !== game))]
+    ]);
+
+    reloadTrackerLists();
+
+    if (!saved) {
+        alert(getDeleteFailedMessage(`the game ${name}`));
+        return false;
+    }
+
+    copyDeletedChange();
+    return true;
+}
+
+// Why an item in Recently Deleted can't be restored right now, or null.
+function getRestoreDeletedBlock(entry, store, currentTeams, currentGames) {
+    if (!entry.record) {
+        return "No longer available";
+    }
+
+    if (entry.kind === "team") {
+        if (currentTeams.some((team) => team.id === entry.id)) {
+            return "This team is already on this device";
+        }
+
+        return null;
+    }
+
+    if (currentGames.some((game) => String(game.id) === String(entry.id))) {
+        return "This game is already on this device";
+    }
+
+    if (getGameInProgressId() === entry.id) {
+        return "This is the game in progress";
+    }
+
+    if (!currentTeams.some((team) => team.id === entry.record.teamId)) {
+        return store.items.some(
+            (item) => item.kind === "team" && item.id === entry.record.teamId && item.record
+        )
+            ? "Restore its team first"
+            : "Its team is no longer on this device";
+    }
+
+    return null;
+}
+
+// Restores one item from Recently Deleted with its original ID. A team comes
+// back with the games deleted together with it (not games that had been
+// deleted on their own before). Returns a message for the coach.
+function restoreFromRecentlyDeleted(kind, id) {
+    let currentTeams;
+    let currentGames;
+    let store;
+
+    try {
+        currentTeams = readStoredList(STORAGE_KEY);
+        currentGames = readStoredList(GAMES_STORAGE_KEY);
+        store = readDeletedStore();
+    } catch (error) {
+        console.error("Court94 couldn't read the saved data:", error);
+        return "Court94 couldn't read the saved data on this device, so nothing was restored.";
+    }
+
+    const entry = store.items.find(
+        (item) => item.kind === kind && item.id === id && item.record
+    );
+
+    if (!entry) {
+        return "This item is no longer in Recently Deleted.";
+    }
+
+    const block = getRestoreDeletedBlock(entry, store, currentTeams, currentGames);
+
+    if (block) {
+        return `${block}, so it wasn't restored.`;
+    }
+
+    const groupGames =
+        kind === "team"
+            ? store.items.filter(
+                  (item) =>
+                      item.kind === "game" &&
+                      item.groupId === entry.groupId &&
+                      item.deletedWithTeam === entry.id &&
+                      item.record &&
+                      !currentGames.some((game) => String(game.id) === String(item.id))
+              )
+            : [];
+
+    const leaving = new Set([entry, ...groupGames]);
+    const restoredGames = kind === "game" ? [entry] : groupGames;
+
+    store.items = store.items.filter((item) => !leaving.has(item));
+
+    // The lists first, then Recently Deleted: a crash in between leaves the
+    // items in both places, and the list copy wins.
+    const changes = [];
+
+    if (restoredGames.length) {
+        changes.push([GAMES_STORAGE_KEY, JSON.stringify(insertAtPositions(currentGames, restoredGames))]);
+    }
+
+    if (kind === "team") {
+        changes.push([STORAGE_KEY, JSON.stringify(insertAtPositions(currentTeams, [entry]))]);
+    }
+
+    changes.push([DELETED_STORAGE_KEY, deletedStoreText(store)]);
+
+    const saved = writeStorageChanges(changes);
+
+    reloadTrackerLists();
+
+    if (!saved) {
+        return "Court94 couldn't finish restoring, so nothing was changed. This iPad's storage may be full.";
+    }
+
+    copyDeletedChange();
+
+    try {
+        updateAppTeamBadge();
+        renderTeams();
+    } catch (error) {
+        console.error("Court94 could not refresh the screen:", error);
+    }
+
+    return kind === "team"
+        ? `Restored ${describeDeletedEntry(entry)}${groupGames.length ? ` and ${countLabel(groupGames.length, "game")}` : ""}.`
+        : `Restored ${describeDeletedEntry(entry)}.`;
+}
+
+function describeDeletedEntry(entry, teamLookup = new Map()) {
+    if (entry.kind === "team") {
+        return describeDamagedTeam(entry.record || { teamName: "" }).replace(/^Team: /, "");
+    }
+
+    return describeDamagedGame(entry.record || {}, teamLookup).replace(/^Game: /, "");
+}
+
+// As Court94 opens: settles anything a crash left half-done, and removes the
+// full copies of items deleted more than 30 days ago (their markers stay).
+// Never asks or shows anything; never called during a tap.
+function tidyRecentlyDeleted(now = Date.now()) {
+    let store;
+    let currentTeams;
+    let currentGames;
+
+    try {
+        if (localStorage.getItem(DELETED_STORAGE_KEY) === null) {
+            return false;
+        }
+
+        store = readDeletedStore();
+        currentTeams = readStoredList(STORAGE_KEY);
+        currentGames = readStoredList(GAMES_STORAGE_KEY);
+    } catch (error) {
+        console.error("Court94 couldn't check Recently Deleted:", error);
+        return false;
+    }
+
+    const activeTeamIds = new Set(currentTeams.map((team) => team.id));
+    const activeGameIds = new Set(currentGames.map((game) => String(game.id)));
+    const returningGames = [];
+
+    // Unreadable entries are kept exactly as they are (never deleted).
+    const items = store.items.filter((item) => {
+        if (getDeletedEntryProblem(item)) {
+            return true;
+        }
+
+        if (item.kind === "team") {
+            return !activeTeamIds.has(item.id);
+        }
+
+        if (activeGameIds.has(String(item.id))) {
+            return false;
+        }
+
+        // A team that is on this device keeps the games deleted with it
+        // (a crash in the middle of deleting or restoring the team).
+        if (item.deletedWithTeam && activeTeamIds.has(item.deletedWithTeam)) {
+            if (item.record) {
+                returningGames.push(item);
+                activeGameIds.add(String(item.id));
+            }
+
+            return false;
+        }
+
+        return true;
+    });
+
+    const lastSeen = Date.parse(store.lastSeenAt);
+    const clockSteady =
+        Number.isFinite(lastSeen) && now >= lastSeen - DAY_MS && now - lastSeen <= DELETED_CLOCK_GAP_MS;
+
+    if (clockSteady) {
+        items.forEach((item) => {
+            if (item.record && !getDeletedEntryProblem(item) && isDeletedEntryExpired(item, now)) {
+                item.record = null;
+            }
+        });
+    }
+
+    const before = localStorage.getItem(DELETED_STORAGE_KEY);
+    const changes = [];
+
+    if (returningGames.length) {
+        changes.push([GAMES_STORAGE_KEY, JSON.stringify(insertAtPositions(currentGames, returningGames))]);
+    }
+
+    const after = deletedStoreText({
+        lastSeenAt: new Date(Math.max(now, Number.isFinite(lastSeen) ? lastSeen : 0)).toISOString(),
+        items
+    });
+
+    if (after !== before) {
+        changes.push([DELETED_STORAGE_KEY, after]);
+    }
+
+    if (!changes.length || !writeStorageChanges(changes)) {
+        return false;
+    }
+
+    if (returningGames.length) {
+        reloadTrackerLists();
+    }
+
+    return returningGames.length > 0;
+}
+
+function renderRecentlyDeleted(message = "") {
+    const list = document.getElementById("recentlyDeletedList");
+    const status = document.getElementById("recentlyDeletedStatus");
+
+    if (!list) {
+        return;
+    }
+
+    if (status) {
+        status.textContent = message;
+    }
+
+    let store;
+    let currentTeams;
+    let currentGames;
+
+    try {
+        store = readDeletedStore();
+        currentTeams = readStoredList(STORAGE_KEY);
+        currentGames = readStoredList(GAMES_STORAGE_KEY);
+    } catch (error) {
+        list.innerHTML = `<p class="restoreError">Recently Deleted couldn't be read on this device. Nothing in it was changed.</p>`;
+        return;
+    }
+
+    const now = Date.now();
+    const teamLookup = new Map();
+
+    [...currentTeams, ...store.items.filter((item) => item.kind === "team" && item.record).map((item) => item.record)]
+        .forEach((team) => {
+            if (isPlainObject(team) && !teamLookup.has(team.id)) {
+                teamLookup.set(team.id, team);
+            }
+        });
+
+    // Teams, and games deleted on their own; games deleted with their team
+    // are part of the team's row. Newest first.
+    const rows = store.items
+        .filter(
+            (item) =>
+                !getDeletedEntryProblem(item) &&
+                item.record &&
+                !isDeletedEntryExpired(item, now) &&
+                !(item.kind === "game" && item.deletedWithTeam)
+        )
+        .sort((a, b) => getDeletedTime(b) - getDeletedTime(a));
+
+    if (!rows.length) {
+        list.innerHTML = `<p class="formNote">Nothing has been deleted in the last ${RECENTLY_DELETED_DAYS} days.</p>`;
+        return;
+    }
+
+    list.innerHTML = rows
+        .map((item) => {
+            const block = getRestoreDeletedBlock(item, store, currentTeams, currentGames);
+            const games =
+                item.kind === "team"
+                    ? store.items.filter(
+                          (other) =>
+                              other.kind === "game" &&
+                              other.groupId === item.groupId &&
+                              other.deletedWithTeam === item.id &&
+                              other.record
+                      ).length
+                    : 0;
+            const deletedOn = new Date(getDeletedTime(item)).toLocaleDateString();
+            const daysLeft = getDeletedDaysLeft(item, now);
+
+            return `
+                <div class="deletedRow">
+                    <div>
+                        <strong>${escapeBackupHtml(item.kind === "team" ? "Team" : "Game")}: ${escapeBackupHtml(describeDeletedEntry(item, teamLookup))}</strong>
+                        <small>${escapeBackupHtml(
+                            [
+                                item.kind === "team" ? countLabel(games, "game") : "",
+                                `Deleted ${deletedOn}`,
+                                `${countLabel(daysLeft, "day")} left`
+                            ]
+                                .filter(Boolean)
+                                .join(" · ")
+                        )}</small>
+                        ${block ? `<small class="deletedBlock">${escapeBackupHtml(block)}</small>` : ""}
+                    </div>
+                    <button
+                        class="secondaryButton"
+                        type="button"
+                        data-restore-deleted-kind="${escapeBackupHtml(item.kind)}"
+                        data-restore-deleted-id="${escapeBackupHtml(item.id)}"
+                        ${block ? "disabled" : ""}
+                    >
+                        Restore
+                    </button>
+                </div>
+            `;
+        })
+        .join("");
+}
+
+// The Delete Game button at the bottom of a saved game's summary (shown only
+// for a saved game, never while a game is being finished).
+function showDeleteSavedGameButton(gameId) {
+    const block = document.getElementById("deleteSavedGameBlock");
+    const button = document.getElementById("deleteSavedGameButton");
+
+    if (!block || !button) {
+        return;
+    }
+
+    block.hidden = !gameId;
+    button.dataset.gameId = gameId || "";
+}
+
+function connectRecentlyDeleted() {
+    const list = document.getElementById("recentlyDeletedList");
+    const deleteGameButton = document.getElementById("deleteSavedGameButton");
+
+    list?.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-restore-deleted-id]");
+
+        if (!button || button.disabled) {
+            return;
+        }
+
+        const message = restoreFromRecentlyDeleted(
+            button.dataset.restoreDeletedKind,
+            button.dataset.restoreDeletedId
+        );
+
+        renderRecentlyDeleted(message);
+
+        if (typeof refreshStorageSettings === "function") {
+            refreshStorageSettings();
+        }
+    });
+
+    deleteGameButton?.addEventListener("click", () => {
+        const gameId = deleteGameButton.dataset.gameId;
+
+        if (!gameId || !deleteGameToRecentlyDeleted(gameId)) {
+            return;
+        }
+
+        showDeleteSavedGameButton(null);
+
+        try {
+            if (savedSummaryOrigin === "reports") {
+                closeSavedGameSummary();
+                renderTeamReport();
+            } else {
+                viewingSavedGame = false;
+                const team = getSelectedTeam();
+
+                if (team) {
+                    openTeamDetails(team.id);
+                } else {
+                    showScreen("teams");
+                    renderTeams();
+                }
+            }
+        } catch (error) {
+            console.error("Court94 could not refresh the screen:", error);
+        }
+    });
+
+    document.getElementById("settingsBtn")?.addEventListener("click", () => {
+        renderRecentlyDeleted();
+    });
+}
+
+try {
+    if (tidyRecentlyDeleted()) {
+        renderTeams();
+    }
+} catch (error) {
+    console.error("Court94 couldn't tidy Recently Deleted:", error);
+}
+
+connectRecentlyDeleted();
 
 // ---------- Screen ----------
 
@@ -1307,6 +2362,69 @@ function renderDamagedSection(damaged) {
     `;
 }
 
+// Backup items that were deleted on this device: they stay deleted. Only
+// those no longer in Recently Deleted can be restored from the backup, and
+// only by ticking the box.
+function renderKeptDeletedSection(plan, teamLookup) {
+    const kept = plan.keptDeleted || [];
+
+    if (!kept.length) {
+        return "";
+    }
+
+    // Names of teams deleted here (from Recently Deleted or the backup).
+    teamLookup = new Map(teamLookup);
+    kept.forEach((item) => {
+        const team = item.kind === "team" ? item.record : item.teamEntry?.record;
+
+        if (isPlainObject(team) && !teamLookup.has(team.id)) {
+            teamLookup.set(team.id, team);
+        }
+    });
+    (plan.backup.data.teams || []).forEach((team) => {
+        if (isPlainObject(team) && typeof team.id === "string" && !teamLookup.has(team.id)) {
+            teamLookup.set(team.id, team);
+        }
+    });
+
+    const anyway = plan.restorableDeleted || [];
+    const inRecentlyDeleted = kept.some(
+        (item) => item.entry?.record || item.teamEntry?.record
+    );
+    const shown = kept.slice(0, 25);
+
+    return `
+        <h4>Deleted on this device</h4>
+        <p class="formNote restoreNote">
+            ${escapeBackupHtml(countLabel(kept.length, "item"))} in this backup ${kept.length === 1 ? "was" : "were"} deleted on this device, so ${kept.length === 1 ? "it stays" : "they stay"} deleted.
+            ${inRecentlyDeleted ? "To get one back, use Settings → Recently Deleted." : ""}
+        </p>
+        <ul class="restoreList">
+            ${shown
+                .map(
+                    (item) =>
+                        `<li>${escapeBackupHtml(
+                            item.kind === "team"
+                                ? describeDamagedTeam(item.record)
+                                : describeDamagedGame(item.record, teamLookup)
+                        )}</li>`
+                )
+                .join("")}
+            ${kept.length > shown.length ? `<li>…and ${escapeBackupHtml(countLabel(kept.length - shown.length, "more item"))}.</li>` : ""}
+        </ul>
+        ${
+            anyway.length
+                ? `
+                    <label class="restoreCheckbox">
+                        <input type="checkbox" id="restoreDeletedAnywayCheckbox">
+                        <span>Restore ${escapeBackupHtml(countLabel(anyway.length, "of these items", "of these items"))} from this backup anyway (deleted more than ${RECENTLY_DELETED_DAYS} days ago)</span>
+                    </label>
+                `
+                : ""
+        }
+    `;
+}
+
 function renderRestoreReview(plan) {
     const panel = getRestorePanel();
     const { backup, teamChanges, gameChanges, liveGame } = plan;
@@ -1367,6 +2485,12 @@ function renderRestoreReview(plan) {
     if (damaged.length) {
         summaryItems.push(
             `Leave out ${countLabel(damaged.length, "damaged item")} (listed below)`
+        );
+    }
+
+    if (plan.incomingDeletedNew) {
+        summaryItems.push(
+            `Add ${countLabel(plan.incomingDeletedNew, "item")} to Recently Deleted (deleted on the device this backup came from)`
         );
     }
 
@@ -1435,13 +2559,14 @@ function renderRestoreReview(plan) {
             <h3>Restore from Backup</h3>
             <p>Backup made ${escapeBackupHtml(exportedLabel)}: ${escapeBackupHtml(describeBackupCounts(backupCounts))}.</p>
             <p class="restoreSuccess">${
-                damaged.length
+                damaged.length || (plan.keptDeleted || []).length
                     ? "Nothing else in this backup can be restored. Nothing on this device was changed."
                     : plan.heldBackGames
                         ? "Nothing else in this backup needs to be restored now."
                         : "Everything in this backup is already on this device. Nothing needs to be restored."
             }</p>
             ${renderDamagedSection(damaged)}
+            ${renderKeptDeletedSection(plan, teamLookup)}
             ${heldBackSection}
             ${liveGameSection}
             <div class="formActions">
@@ -1472,6 +2597,7 @@ function renderRestoreReview(plan) {
         </ul>
 
         ${renderDamagedSection(damaged)}
+        ${renderKeptDeletedSection(plan, teamLookup)}
         ${conflictSection}
         ${heldBackSection}
         ${liveGameSection}
@@ -1581,6 +2707,24 @@ function renderRestoreResult(result) {
         lines.push("The game in progress was restored.");
     }
 
+    if (result.keptDeleted) {
+        lines.push(
+            `Kept deleted: ${countLabel(result.keptDeleted, "item")} deleted on this device.`
+        );
+    }
+
+    if (result.restoredDeleted) {
+        lines.push(
+            `Restored from the backup: ${countLabel(result.restoredDeleted, "item")} deleted on this device more than ${RECENTLY_DELETED_DAYS} days ago.`
+        );
+    }
+
+    if (result.addedToRecentlyDeleted) {
+        lines.push(
+            `Added to Recently Deleted: ${countLabel(result.addedToRecentlyDeleted, "item")}.`
+        );
+    }
+
     const damaged = result.damaged || [];
 
     if (damaged.length) {
@@ -1648,6 +2792,10 @@ function confirmAndApplyRestore() {
         document.getElementById("restoreLiveGameCheckbox")?.checked
     );
 
+    const restoreDeletedAnyway = Boolean(
+        document.getElementById("restoreDeletedAnywayCheckbox")?.checked
+    );
+
     const teamLookup = new Map(
         [...plan.restorableTeams, ...plan.currentTeams].map((team) => [
             team.id,
@@ -1680,10 +2828,12 @@ function confirmAndApplyRestore() {
         const result = applyCourt94Restore(plan, {
             useBackupTeamIds,
             useBackupGameIds,
-            restoreLiveGame
+            restoreLiveGame,
+            restoreDeletedAnyway
         });
 
         renderRestoreResult(result);
+        renderRecentlyDeleted();
 
         // Show the new restore safety copy and updated storage (storage.js).
         if (typeof refreshStorageSettings === "function") {

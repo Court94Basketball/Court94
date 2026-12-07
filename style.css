@@ -4749,3 +4749,69 @@ p.betaNoticeText {
         font-size: 15px;
     }
 }
+
+/* ---------- Recently Deleted ---------- */
+
+/* Delete Game: at the very bottom of a saved game's summary, well apart from
+   Back and the other controls. */
+.deleteGameBlock {
+    margin-top: 56px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+    text-align: center;
+}
+
+.deleteGameBlock[hidden] {
+    display: none !important;
+}
+
+.deleteGameBlock button {
+    min-height: 48px;
+    min-width: 160px;
+    touch-action: manipulation;
+}
+
+.recentlyDeletedCard {
+    margin-top: 18px;
+}
+
+.recentlyDeletedList {
+    display: grid;
+    gap: 10px;
+}
+
+.deletedRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+
+.deletedRow > div {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.deletedRow small {
+    color: var(--muted);
+}
+
+.deletedRow .deletedBlock {
+    color: var(--danger);
+}
+
+.deletedRow button {
+    flex: none;
+    min-height: 48px;
+    touch-action: manipulation;
+}
+
+.deletedRow button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}

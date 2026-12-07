@@ -6279,6 +6279,10 @@ function openGameSummary() {
     viewingSavedGame = false;
     renderSummaryGameType(null);
 
+    if (typeof showDeleteSavedGameButton === "function") {
+        showDeleteSavedGameButton(null);
+    }
+
     document.getElementById("summaryMatchup").textContent =
         `${team.teamName} vs ${liveGameState.opponent}`;
 
@@ -6533,6 +6537,10 @@ function openSavedGameSummary(gameId, origin = "team") {
     viewingSavedGame = true;
     savedSummaryOrigin = origin;
     renderSummaryGameType(game);
+
+    if (typeof showDeleteSavedGameButton === "function") {
+        showDeleteSavedGameButton(game.id);
+    }
     document.getElementById("summaryScoreNote").hidden = true;
 
     document.getElementById("summaryMatchup").textContent =
@@ -7871,40 +7879,20 @@ document
         });
 }
 
+// Delete Team moves the team and its games to Recently Deleted (backup.js),
+// where they can be restored for 30 days. An older backup.js (seen briefly
+// while a new version installs) has no Recently Deleted: nothing is deleted.
 function deleteTeam(teamId) {
-    const team = teams.find(
-        (savedTeam) => savedTeam.id === teamId
-    );
-
-    if (!team) {
+    if (typeof deleteTeamToRecentlyDeleted !== "function") {
+        alert("Court94 is updating. Please close and reopen Court94, then try again. Nothing was deleted.");
         return;
     }
 
-    const confirmed = confirm(
-        `Delete ${team.teamName}? This cannot be undone.`
-    );
-
-    if (!confirmed) {
+    if (!deleteTeamToRecentlyDeleted(teamId)) {
         return;
     }
 
-    const previousTeams = teams;
-
-    teams = teams.filter(
-        (savedTeam) => savedTeam.id !== teamId
-    );
-
-    if (!saveTeams()) {
-        teams = previousTeams;
-
-        alert(
-            `Court94 couldn't delete ${team.teamName}, so it is still here and nothing was changed.\n\n` +
-            TEAM_SAVE_FAILED_MESSAGE
-        );
-
-        return;
-    }
-
+    updateAppTeamBadge();
     renderTeams();
 }
 

@@ -247,9 +247,21 @@ function buildSafetyCopyBackup(safetyCopy) {
         data: {
             teams,
             games,
-            liveGame
+            liveGame,
+            // Recently Deleted as it was before that restore (newer versions).
+            ...(typeof copy.deleted === "string" ? { deleted: parseDeletedCopy(copy.deleted) } : {})
         }
     };
+}
+
+function parseDeletedCopy(raw) {
+    try {
+        const store = JSON.parse(raw);
+
+        return isPlainObject(store) && Array.isArray(store.items) ? store.items : [];
+    } catch (error) {
+        return [];
+    }
 }
 
 function describeSafetyCopyDate(safetyCopy) {
@@ -450,11 +462,28 @@ function describeSavedData() {
         const savedTeams = readStoredList(STORAGE_KEY);
         const savedGameList = readStoredList(GAMES_STORAGE_KEY);
         const inProgress = Boolean(localStorage.getItem(LIVE_GAME_STORAGE_KEY));
+        let recentlyDeleted = 0;
+
+        try {
+            recentlyDeleted =
+                typeof readDeletedStore === "function"
+                    ? // The rows shown in Recently Deleted (a team's row includes its games).
+                      readDeletedStore().items.filter(
+                          (item) =>
+                              item?.record &&
+                              !(item.kind === "game" && item.deletedWithTeam) &&
+                              !isDeletedEntryExpired(item)
+                      ).length
+                    : 0;
+        } catch (error) {
+            recentlyDeleted = 0;
+        }
 
         return (
             `${countLabel(savedTeams.length, "team")}, ` +
             `${countLabel(savedGameList.length, "completed game")}` +
-            (inProgress ? ", 1 game in progress" : "")
+            (inProgress ? ", 1 game in progress" : "") +
+            (recentlyDeleted ? `, ${countLabel(recentlyDeleted, "item")} in Recently Deleted` : "")
         );
     } catch (error) {
         console.error("Court94 could not read the saved data:", error);

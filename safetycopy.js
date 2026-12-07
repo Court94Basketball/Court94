@@ -20,11 +20,21 @@ const SAFETY_DB_NAME = "court94Safety";
 const SAFETY_STORE = "copies";
 const SAVE_NUMBER_KEY = "court94SaveNumber";
 const SAFETY_RESTORED_KEY = "court94SafetyRestored";
+// Recently Deleted (backup.js) and the teams list travel with the games list:
+// deleting or restoring a team changes all three, and a deleted item is in
+// one list or the other, so a copy put back after a crash brings back all
+// three together. Copies made by older versions have neither and leave them
+// alone. (A team edit is never newer than a copy put back: localStorage keeps
+// saves in order, so a copy is only newer when the later saves were lost.)
+const SAFETY_DELETED_KEY = "court94Deleted";
+const SAFETY_TEAMS_KEY = "court94Teams";
 
 let safetyDb = null;
 let safetyWriting = false;
 let safetyPending = null;
 let safetyCopiedGamesText = null;
+let safetyCopiedDeletedText;
+let safetyCopiedTeamsText;
 let safetyLastNumber = 0;
 let safetyUserActed = false;
 
@@ -71,7 +81,9 @@ function copyGameSave() {
         safetyPending = {
             number,
             recoveryText: localStorage.getItem(LIVE_GAME_STORAGE_KEY),
-            gamesText: localStorage.getItem(GAMES_STORAGE_KEY)
+            gamesText: localStorage.getItem(GAMES_STORAGE_KEY),
+            deletedText: localStorage.getItem(SAFETY_DELETED_KEY),
+            teamsText: localStorage.getItem(SAFETY_TEAMS_KEY)
         };
     } catch (error) {
         console.error("Court94 couldn't number the save:", error);
@@ -93,10 +105,15 @@ async function writeSafetyCopy() {
     try {
         await putSafetyCopy(
             copy,
-            // The games list only changes when a game is saved.
-            copy.gamesText !== safetyCopiedGamesText
+            // These lists only change when a game is saved, or something is
+            // deleted or restored (or a team is edited).
+            copy.gamesText !== safetyCopiedGamesText ||
+                copy.deletedText !== safetyCopiedDeletedText ||
+                copy.teamsText !== safetyCopiedTeamsText
         );
         safetyCopiedGamesText = copy.gamesText;
+        safetyCopiedDeletedText = copy.deletedText;
+        safetyCopiedTeamsText = copy.teamsText;
     } catch (error) {
         console.error("Court94 couldn't write the game safety copy:", error);
     }
@@ -135,7 +152,9 @@ async function putSafetyCopy(copy, includeGames) {
         if (includeGames) {
             putIfNewer("games", {
                 number: copy.number,
-                gamesText: copy.gamesText
+                gamesText: copy.gamesText,
+                deletedText: copy.deletedText,
+                teamsText: copy.teamsText
             });
         }
 
@@ -199,14 +218,21 @@ async function restoreLostSaves() {
     const previous = {
         recoveryText: localStorage.getItem(LIVE_GAME_STORAGE_KEY),
         gamesText: localStorage.getItem(GAMES_STORAGE_KEY),
+        deletedText: localStorage.getItem(SAFETY_DELETED_KEY),
+        teamsText: localStorage.getItem(SAFETY_TEAMS_KEY),
         number: localStorage.getItem(SAVE_NUMBER_KEY)
     };
 
     try {
         // The games list is put back only if its copy is newer than what
-        // localStorage kept (it may have been copied long before).
+        // localStorage kept (it may have been copied long before), and with
+        // it Recently Deleted and the teams when the copy has them.
         const restoreGames = games && games.number > currentNumber;
+        const restoreDeleted = restoreGames && "deletedText" in games;
+        const restoreTeams = restoreGames && "teamsText" in games;
         const restored =
+            (!restoreTeams || writeSaveCopyValue(SAFETY_TEAMS_KEY, games.teamsText)) &&
+            (!restoreDeleted || writeSaveCopyValue(SAFETY_DELETED_KEY, games.deletedText)) &&
             (!restoreGames || writeSaveCopyValue(GAMES_STORAGE_KEY, games.gamesText)) &&
             writeSaveCopyValue(LIVE_GAME_STORAGE_KEY, game.recoveryText) &&
             writeSaveCopyValue(SAVE_NUMBER_KEY, String(game.number));
@@ -219,6 +245,8 @@ async function restoreLostSaves() {
 
         try {
             writeSaveCopyValue(GAMES_STORAGE_KEY, previous.gamesText);
+            writeSaveCopyValue(SAFETY_DELETED_KEY, previous.deletedText);
+            writeSaveCopyValue(SAFETY_TEAMS_KEY, previous.teamsText);
             writeSaveCopyValue(LIVE_GAME_STORAGE_KEY, previous.recoveryText);
             writeSaveCopyValue(SAVE_NUMBER_KEY, previous.number);
         } catch (putBackError) {

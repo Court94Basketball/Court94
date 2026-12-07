@@ -1104,6 +1104,18 @@
 
             </div>
 
+            <!-- Saved games only: kept well apart from the other buttons. -->
+            <div id="deleteSavedGameBlock" class="deleteGameBlock" hidden>
+                <button
+                    id="deleteSavedGameButton"
+                    class="smallButton deleteButton"
+                    type="button"
+                >
+                    Delete Game
+                </button>
+                <p class="formNote">Deleted games can be restored from Settings → Recently Deleted for 30 days.</p>
+            </div>
+
         </section>
         <!-- PLACEHOLDER SCREENS -->
         <section id="gamesScreen" class="screen">
@@ -1279,6 +1291,16 @@
                 class="formCard restorePanel"
                 hidden
             ></section>
+
+            <section class="formCard recentlyDeletedCard">
+                <h3>Recently Deleted</h3>
+                <p class="formNote">
+                    Deleted teams and games can be restored here for 30 days.
+                    Restoring a team also brings back the games deleted with it.
+                </p>
+                <div id="recentlyDeletedList" class="recentlyDeletedList"></div>
+                <p id="recentlyDeletedStatus" class="backupStatus" role="status"></p>
+            </section>
 
             <!-- Read-only information about this device's storage (storage.js). -->
             <section class="formCard storageCard">
