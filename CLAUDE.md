@@ -68,7 +68,15 @@ Never suggest clearing site data, cache, local storage, reinstalling the PWA, or
 - Buttons must be sufficiently separated and resistant to accidental taps/zoom on iPad.
 - Avoid unnecessary navigation, long forms, and excessive on-screen cards or scrolling.
 - Preserve original starters and accurate current-five context while performing substitutions.
-- Do not add speculative features just because they are technically feasible. A shot chart has been discussed but is **not an approved near-term priority**.
+- Do not add speculative features just because they are technically feasible.
+
+## Current development priority (owner decision, December 9, 2026)
+
+**Shot charts for both teams are the highest near-term development priority.** Our team and the opponent are equally important. They are not gated on finishing Recently Deleted testing, cloud synchronization, or the next production release; that work is preserved as it is.
+
+- Design: `supabase-plan/docs/shot-chart-design.md` (outside this repository) records the owner's approved direction and decisions.
+- **Do not begin coding** until the owner has provided visual references and approved the court layout, zone boundaries, live tracking interface and reporting layout.
+- Non-negotiables: one extra tap per charted shot with automatic return to the Live Tracker (Skip available); the stat is recorded first and never delayed; works offline; shot data survives saving, crash recovery, Undo, backups and future cloud sync; no double counting of linked player/team statistics; incomplete tracking is clearly distinguished from complete shooting statistics.
 
 ## How to collaborate with the owner
 

@@ -2,6 +2,17 @@
 
 **Status of this document:** Historic reports and requests from development conversations and game testing through October 2026. These are **not verified against the current code**. Before changing anything, inspect the actual repository, reproduce the issue, and confirm priority with the owner. Work on **one task at a time**.
 
+## Highest near-term priority (owner decision, December 9, 2026)
+
+- [ ] **Shot charts for both teams (our team and the opponent, equally important).** Approved direction; **design layouts must be approved before coding** (court layout, zone boundaries, live tracking interface, reporting layout; the owner will provide visual references).
+  - Game Setup and Edit Game Setup: Off / Made Shots Only / Made and Missed Shots, chosen separately for each team; each team's last choice is remembered.
+  - Our team "Made and Missed" switches on Individual Shooting Stats automatically, with a clear explanation. Opponent "Made and Missed" adds red Miss 2 / Miss 3 buttons only when it is selected.
+  - Live tracking: after every eligible shot (2s and 3s; never free throws) one tap on a half court records the location and returns to the Live Tracker automatically; Skip is always available. Shots with an unknown shooter are charted as team shots.
+  - High school court dimensions first. Precise shot coordinates are stored separately from zone classifications, so zones can be refined later without changing saved data.
+  - Reports: per game and aggregate, for our team (whole team and each player) and the opponent (team-level scoring and scouting): scoring locations, points by zone, and percentages only where misses were tracked. Incomplete or partial tracking and shots without a location are shown clearly; linked player/team statistics are never counted twice.
+  - Must work offline and survive saving, crash recovery, Undo, backups, Recently Deleted and future cloud sync.
+  - Not dependent on Recently Deleted testing, cloud sync or the next production release; that preparation work is kept as it is.
+
 ## First: safety, inspection, and deployment diagnosis
 
 - [ ] **Read-only project audit.** Identify source files, entry points, dependencies, local/dev run method, Git state, storage mechanism, and deployment configuration. Do not edit in the initial review.
@@ -28,7 +39,7 @@
 
 ## Future exploration — not approved immediate work
 
-- [ ] **Shot chart.** Suggested by an external coach as a potential differentiator; owner is open to longer-term exploration but has not prioritized building it now.
+- [x] **Shot chart.** Suggested by an external coach as a potential differentiator. **Moved to the highest near-term priority on December 9, 2026** (see the top of this document).
 - [ ] **Season/stat reporting refinements.** Confirm actual season totals and calculations before proposing expansion.
 - [ ] **Season statistics: per-game averages plus season point totals.** Player season statistics should primarily display per-game averages for counting statistics, while also prominently displaying each player's total season points. Shooting percentages must continue to use total makes divided by total attempts, based only on Full-coverage games (never an average of game percentages). Eventually consider a toggle between averages and totals. Before building, verify how "games played" is counted (the current report may count games a player did not play in).
 - [ ] **Returning players and varsity career points (optional feature).**
