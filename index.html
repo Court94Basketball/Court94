@@ -559,6 +559,16 @@
     ></div>
 </section>
 
+<section class="formCard">
+    <h3>Shot Charts for This Game</h3>
+
+    <p class="formHelpText">
+        Choose separately for your team and the opponent. Court94 remembers your choices for this team's next game.
+    </p>
+
+    <div id="gameShotChartChoices" class="shotChartChoices"></div>
+</section>
+
             <section class="formCard">
     <h3>Starting 5 for This Game</h3>
 
@@ -729,6 +739,17 @@
 <!-- PLAYER / TEAM TABS -->
 
 
+            <!-- Shown only when this game uses a shot chart and the shot
+                 chart part of Court94 (shotchart.js) couldn't load or run. -->
+            <p
+                id="shotChartUnavailableNotice"
+                class="lineupNote lineupNoteWarn shotChartUnavailableNotice"
+                role="status"
+                hidden
+            >
+                Shot locations can't be recorded right now. All stats are still being tracked and saved.
+            </p>
+
             <!-- PLAYER / TEAM TABS -->
             <div class="trackerTabs">
 
@@ -821,6 +842,27 @@
         aria-label="Opponent plus 3"
     >
         +3
+    </button>
+
+    <!-- Only with the opponent shot chart on "Made and missed shots". -->
+    <button
+        class="opponentMissButton"
+        type="button"
+        data-opponent-miss="2"
+        aria-label="Opponent missed 2"
+        hidden
+    >
+        MISS 2
+    </button>
+
+    <button
+        class="opponentMissButton"
+        type="button"
+        data-opponent-miss="3"
+        aria-label="Opponent missed 3"
+        hidden
+    >
+        MISS 3
     </button>
 
     <button
@@ -918,6 +960,16 @@
             id="liveSummaryPlayerStats"
             class="liveSummaryTableWrap"
         ></div>
+    </section>
+
+    <section
+        id="liveSummaryShotChartCard"
+        class="formCard shotChartCard"
+        hidden
+    >
+        <h3>Shot Chart</h3>
+
+        <div id="liveSummaryShotChart"></div>
     </section>
 
     <section
@@ -1069,6 +1121,18 @@
                     id="summaryPlayerStats"
                     class="summaryPlayerList"
                 ></div>
+
+            </section>
+
+            <section
+                id="summaryShotChartCard"
+                class="formCard shotChartCard"
+                hidden
+            >
+
+                <h3>Shot Chart</h3>
+
+                <div id="summaryShotChart"></div>
 
             </section>
 
@@ -1335,6 +1399,7 @@
 
     </main>
 
+    <script src="shotchart.js"></script>
     <script src="script.js"></script>
     <script src="backup.js"></script>
     <script src="storage.js"></script>

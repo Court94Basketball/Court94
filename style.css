@@ -4815,3 +4815,509 @@ p.betaNoticeText {
     opacity: 0.45;
     cursor: not-allowed;
 }
+
+/* ---------- Shot charts (shotchart.js) ---------- */
+
+/* Red MISS 2 / MISS 3: outlined, the same size as the red +2 / +3. Shown only
+   with the opponent shot chart on made and missed shots. */
+.opponentMissButton {
+    flex: 1 1 0;
+    min-width: 56px;
+    min-height: 52px;
+    border: 2px solid var(--danger);
+    border-radius: 10px;
+    background: white;
+    color: var(--danger);
+    font-size: 15px;
+    font-weight: 900;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.opponentMissButton[hidden] {
+    display: none;
+}
+
+.opponentMissButton:active {
+    transform: scale(0.97);
+}
+
+/* Phones (bottom bar): +1 +2 +3 on the first row, MISS 2 MISS 3 UNDO below. */
+.opponentScoring.opponentMissesOn {
+    flex-wrap: wrap;
+}
+
+.opponentScoring.opponentMissesOn .opponentMissButton,
+.opponentScoring.opponentMissesOn .opponentUndoButton {
+    flex: 1 1 28%;
+}
+
+#liveGameScreen:has(#opponentScoring.opponentMissesOn:not([hidden])) {
+    padding-bottom: calc(150px + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 700px) and (min-height: 600px) {
+    /* iPad (right-hand opponent panel): three columns, misses on row two. */
+    body.liveTrackerActive .opponentScoring.opponentMissesOn {
+        grid-template-columns: repeat(3, minmax(56px, 1fr));
+    }
+
+    body.liveTrackerActive .opponentMissButton {
+        min-height: 52px;
+    }
+}
+
+/* Game Setup: Off / Made shots only / Made and missed shots, for each team. */
+.shotChartChoices {
+    display: grid;
+    gap: 16px;
+}
+
+.shotChartChoiceGroup {
+    display: grid;
+    gap: 8px;
+}
+
+.shotChartChoiceTitle {
+    font-weight: 800;
+    color: var(--text);
+}
+
+.shotChartChoiceRow {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.shotChartChoice {
+    position: relative;
+    display: block;
+}
+
+.shotChartChoice input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.shotChartChoice span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 52px;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    border: 2px solid var(--navy);
+    border-radius: 10px;
+    color: var(--navy);
+    font-weight: 800;
+    text-align: center;
+    touch-action: manipulation;
+}
+
+.shotChartChoice input:checked + span {
+    background: var(--navy);
+    color: white;
+}
+
+.shotChartChoice-opponent span {
+    border-color: var(--danger);
+    color: var(--danger);
+}
+
+.shotChartChoice-opponent input:checked + span {
+    background: var(--danger);
+    color: white;
+}
+
+.shotChartChoice input:focus-visible + span {
+    outline: 3px solid var(--gold);
+    outline-offset: 2px;
+}
+
+.shotChartChoiceNote {
+    margin: 0;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #fff4cc;
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+.shotChartChoiceNote[data-shot-chart-note="opponent"] {
+    background: #fde8e6;
+}
+
+.shotChartChoiceNote[hidden] {
+    display: none;
+}
+
+/* The court after a shot: covers the tracker, as large as the screen allows,
+   proportions unchanged (shotchart.js sizes it). */
+.shotLayer {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+        env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: var(--navy-dark);
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.shotLayer[hidden] {
+    display: none !important;
+}
+
+body.shotLayerOpen {
+    overflow: hidden;
+}
+
+.shotLayerBar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 76px;
+    box-sizing: border-box;
+    padding: 10px 14px;
+}
+
+.shotLayerWho {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.shotLayerWho strong {
+    color: white;
+    font-size: 22px;
+    overflow-wrap: anywhere;
+}
+
+.shotLayerResult {
+    padding: 6px 10px;
+    border: 2px solid var(--gold);
+    border-radius: 8px;
+    background: var(--gold);
+    color: var(--navy-dark);
+    font-size: 16px;
+    font-weight: 900;
+    white-space: nowrap;
+}
+
+.shotLayerResult.isMissed {
+    background: transparent;
+    color: var(--gold);
+}
+
+.shotLayerResult.isOpponent.isMade {
+    border-color: #ffb4ab;
+    background: var(--danger);
+    color: white;
+}
+
+.shotLayerResult.isOpponent.isMissed {
+    border-color: #ffb4ab;
+    color: #ffb4ab;
+}
+
+.shotLayerSkip {
+    flex: none;
+    min-width: 112px;
+    min-height: 56px;
+    margin-left: auto;
+    border: 2px solid var(--gold);
+    border-radius: 12px;
+    background: transparent;
+    color: var(--gold);
+    font-size: 18px;
+    font-weight: 900;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.shotLayerCourtArea {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 0 8px 8px;
+}
+
+.shotLayerCourt {
+    display: block;
+    border-radius: 12px;
+    cursor: crosshair;
+    touch-action: manipulation;
+}
+
+/* Landscape iPad: shooter and Skip in a side column, so the court uses the
+   full height. */
+@media (orientation: landscape) and (min-width: 700px) {
+    .shotLayer {
+        flex-direction: row;
+    }
+
+    .shotLayerBar {
+        width: 220px;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: space-between;
+        padding: 16px 12px;
+    }
+
+    .shotLayerWho {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .shotLayerSkip {
+        width: 100%;
+        margin-left: 0;
+    }
+
+    .shotLayerCourtArea {
+        padding: 8px 8px 8px 0;
+    }
+}
+
+/* Stops the second tap of a double tap reaching the tracker underneath. */
+.shotTapShield {
+    position: fixed;
+    inset: 0;
+    z-index: 1999;
+    background: transparent;
+}
+
+.shotTapShield[hidden] {
+    display: none;
+}
+
+/* Summary: the shot chart section. */
+.shotChartCard[hidden] {
+    display: none;
+}
+
+.shotReportTabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.shotReportTab,
+.shotReportChip {
+    min-height: 44px;
+    border: 2px solid var(--navy);
+    background: white;
+    color: var(--navy);
+    font-weight: 800;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.shotReportTab {
+    min-height: 52px;
+    border-radius: 10px;
+    font-size: 17px;
+    overflow-wrap: anywhere;
+}
+
+.shotReportTab.isOpponent {
+    border-color: var(--danger);
+    color: var(--danger);
+}
+
+.shotReportTab.isOn {
+    background: var(--navy);
+    color: white;
+}
+
+.shotReportTab.isOpponent.isOn {
+    background: var(--danger);
+    color: white;
+}
+
+.shotReportChips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.shotReportChip {
+    padding: 0 14px;
+    border-radius: 999px;
+    font-size: 14px;
+}
+
+.shotReportChip.isOn {
+    background: var(--navy);
+    color: white;
+}
+
+.shotReportSpacer {
+    flex: 1 1 auto;
+}
+
+.shotReportCoverage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    margin-bottom: 12px;
+    color: #3e5468;
+    font-size: 14px;
+}
+
+.shotCoverageBadge {
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-weight: 900;
+}
+
+.shotCoverageBadge.isComplete {
+    background: #dff3e4;
+    color: #14532d;
+}
+
+.shotCoverageBadge.isMadeOnly,
+.shotCoverageBadge.isPartial {
+    background: #fff1c2;
+    color: #6b5200;
+}
+
+.shotCoverageBadge.isOff {
+    background: #e6edf4;
+    color: #3e5468;
+}
+
+.shotReportCourt {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+
+.shotReportLegend,
+.shotReportAccounting,
+.shotReportNote {
+    margin: 8px 0 0;
+    color: #3e5468;
+    font-size: 14px;
+    line-height: 1.45;
+}
+
+.shotReportAccounting {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--background);
+    color: var(--text);
+}
+
+.shotLegendDot {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    margin: 0 6px 0 2px;
+    border-radius: 50%;
+    vertical-align: -1px;
+}
+
+.shotLegendDot.isHollow {
+    width: 8px;
+    height: 8px;
+    margin-left: 14px;
+    border: 2.5px solid;
+    background: white;
+}
+
+.shotReportTableWrap {
+    margin-top: 12px;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+
+.shotReportTable {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+}
+
+.shotReportTable th,
+.shotReportTable td {
+    padding: 8px 10px;
+    border-top: 1px solid #e6edf4;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.shotReportTable thead th {
+    border-top: 0;
+    background: var(--navy);
+    color: white;
+    font-size: 13px;
+}
+
+.shotReportTable tbody th {
+    font-weight: 700;
+    white-space: normal;
+}
+
+.shotReportTable .shotRowNoLocation th {
+    font-style: italic;
+}
+
+.shotReportTable .shotRowTotal th,
+.shotReportTable .shotRowTotal td {
+    border-top: 2px solid var(--navy);
+    background: var(--background);
+    font-weight: 900;
+}
+
+.shotBarCell {
+    width: 30%;
+}
+
+.shotBar {
+    display: block;
+    height: 12px;
+    border-radius: 6px;
+    background: #e6edf4;
+    overflow: hidden;
+}
+
+.shotBar > span {
+    display: block;
+    height: 12px;
+}
+
+/* Shown only when a game uses a shot chart and shotchart.js couldn't load or run. */
+.shotChartUnavailableNotice {
+    margin: 0 0 12px;
+    font-weight: 700;
+}
+
+.shotChartUnavailableNotice[hidden],
+.shotChartUnavailableNote[hidden] {
+    display: none;
+}

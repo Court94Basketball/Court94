@@ -467,6 +467,81 @@ function getGameContentProblem(game) {
         }
     }
 
+    return getShotChartDataProblem(game);
+}
+
+// Shot charts (shotchart.js): settings, their changes and the shots. All
+// optional (older games have none); checked only when present.
+const BACKUP_SHOT_CHART_MODES = ["off", "made", "all"];
+
+function isBackupShotChartMode(value) {
+    return isMissing(value) || BACKUP_SHOT_CHART_MODES.includes(value);
+}
+
+function isBackupShotPosition(value) {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+function getShotChartDataProblem(game) {
+    if (!isMissing(game.shotChart)) {
+        if (
+            !isPlainObject(game.shotChart) ||
+            !isBackupShotChartMode(game.shotChart.team) ||
+            !isBackupShotChartMode(game.shotChart.opponent)
+        ) {
+            return "its shot chart settings are damaged";
+        }
+    }
+
+    if (!isMissing(game.shotChartTracking)) {
+        if (
+            !Array.isArray(game.shotChartTracking) ||
+            !game.shotChartTracking.every(
+                (entry) =>
+                    isPlainObject(entry) &&
+                    isOptionalText(entry.period) &&
+                    isBackupShotChartMode(entry.team) &&
+                    isBackupShotChartMode(entry.opponent)
+            )
+        ) {
+            return "its shot chart settings are damaged";
+        }
+    }
+
+    if (isMissing(game.shots)) {
+        return null;
+    }
+
+    if (!Array.isArray(game.shots)) {
+        return "its shot chart is damaged";
+    }
+
+    const ids = new Set();
+
+    for (const shot of game.shots) {
+        const hasPosition = !isMissing(shot?.x) || !isMissing(shot?.y);
+
+        if (
+            !isPlainObject(shot) ||
+            !isNonEmptyString(shot.id) ||
+            isReservedKey(shot.id) ||
+            ids.has(shot.id) ||
+            (shot.side !== "team" && shot.side !== "opponent") ||
+            typeof shot.made !== "boolean" ||
+            (shot.points !== 2 && shot.points !== 3) ||
+            (hasPosition && !(isBackupShotPosition(shot.x) && isBackupShotPosition(shot.y))) ||
+            !isOptionalText(shot.playerId) ||
+            isReservedKey(shot.playerId) ||
+            !isOptionalText(shot.period) ||
+            !isBackupShotChartMode(shot.mode) ||
+            !isOptionalText(shot.court)
+        ) {
+            return "its shot chart is damaged";
+        }
+
+        ids.add(shot.id);
+    }
+
     return null;
 }
 
@@ -525,6 +600,16 @@ function getTeamProblem(team) {
         !Array.isArray(team.selectedPlayerStats)
     ) {
         return "it is missing its stat choices";
+    }
+
+    // Remembered shot chart choices (teams saved before shot charts have none).
+    if (
+        !isMissing(team.shotChartPreferences) &&
+        (!isPlainObject(team.shotChartPreferences) ||
+            !isBackupShotChartMode(team.shotChartPreferences.team) ||
+            !isBackupShotChartMode(team.shotChartPreferences.opponent))
+    ) {
+        return "its shot chart choices are damaged";
     }
 
     return null;

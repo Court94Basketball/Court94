@@ -1150,9 +1150,15 @@ function saveTeamFromForm(event) {
 
     if (editingTeamId) {
         teams = teams.map((team) => {
-            return team.id === editingTeamId
-                ? teamData
-                : team;
+            if (team.id !== editingTeamId) {
+                return team;
+            }
+
+            // The team's remembered shot chart choices aren't on this form:
+            // keep them (teams saved before shot charts have none).
+            return team.shotChartPreferences
+                ? { ...teamData, shotChartPreferences: team.shotChartPreferences }
+                : teamData;
         });
     } else {
         teams = [...teams, teamData];
@@ -1274,6 +1280,18 @@ function saveLiveGameSetupChanges() {
         )
     );
 
+    // Shot charts: the new choices and the stats they need. Shots already
+    // charted are kept whatever changes.
+    const shotChartChoices = tryShotChart(() => readShotChartChoices());
+
+    if (shotChartChoices) {
+        tryShotChart(() => applyShotChartRequirements(
+            shotChartChoices,
+            selectedGameTeamStats,
+            selectedGamePlayerStats
+        ));
+    }
+
     // Records the settings in place before this change (older games).
     ensureScoringTracking();
 
@@ -1364,6 +1382,15 @@ function saveLiveGameSetupChanges() {
         });
     });
 
+    if (shotChartChoices) {
+        tryShotChart(() => updateShotChartSettings(
+            liveGameState,
+            shotChartChoices,
+            liveActionHistory.length
+        ));
+        tryShotChart(() => rememberShotChartChoices(team, shotChartChoices));
+    }
+
     editingLiveGameSetup = false;
 
     renderLiveGame();
@@ -1417,6 +1444,10 @@ if (gameStarters.length !== 5) {
     (checkbox) => checkbox.dataset.gameTeamStat
 );
 
+// Shot charts chosen for this game, and the stats they need (Points and
+// Individual Shooting Stats for our misses, Opponent Scoring for the opponent).
+const shotChartChoices = tryShotChart(() => readShotChartChoices());
+
 const selectedGamePlayerStats = normalizePlayerStatSelection(
     Array.from(
         document.querySelectorAll(
@@ -1426,6 +1457,14 @@ const selectedGamePlayerStats = normalizePlayerStatSelection(
         (checkbox) => checkbox.dataset.gamePlayerStat
     )
 );
+
+if (shotChartChoices) {
+    tryShotChart(() => applyShotChartRequirements(
+        shotChartChoices,
+        selectedGameTeamStats,
+        selectedGamePlayerStats
+    ));
+}
 
     const playerStatsById = {};
 
@@ -1511,6 +1550,13 @@ team.roster.forEach((player) => {
     // the starting five in the lineup log when Opponent Scoring is on.
     liveGameState.scoringTracking = [getScoringTrackingState()];
     addScoringLogEvent("lineup");
+
+    // Shot charts: this game's settings and an empty chart; the choices are
+    // remembered for the team's next game.
+    if (shotChartChoices) {
+        tryShotChart(() => startShotChart(liveGameState, shotChartChoices));
+        tryShotChart(() => rememberShotChartChoices(team, shotChartChoices));
+    }
 
     renderLiveGame();
 
@@ -1609,6 +1655,7 @@ periodSelect.value = liveGameState.period;
 
     ensureScoringTracking();
     renderOpponentScoring();
+    updateShotChartUnavailableNotice();
 }
 
 // Alphabetical by first name (the name as entered, first word first).
@@ -3132,6 +3179,8 @@ function recordUnknownShot(statKey, result) {
                 : `Unknown shooter — TEAM ${shot.label} Miss`
     });
 
+    chartLastAction({ side: "team", playerId: null, made: result === "make", points: shot.points });
+
     renderTeamStatButtons();
     renderLastAction();
     updateLiveTeamPointTotal();
@@ -4094,15 +4143,48 @@ function recordOpponentPoints(points) {
         description: `Opponent — +${points} Point${points === 1 ? "" : "s"}`
     });
 
+    chartLastAction({ side: "opponent", playerId: null, made: true, points });
+
     renderOpponentScoring();
     renderLastAction();
     saveLiveGameState();
 }
 
+// Red MISS 2 / MISS 3 (only shown with the opponent shot chart set to made
+// and missed shots). A miss changes no score and no statistic: it is a
+// charted shot only, taken back by the red UNDO like any opponent entry.
+function recordOpponentMiss(points) {
+    if (!isOpponentScoringOn() || (points !== 2 && points !== 3)) {
+        return;
+    }
+
+    liveActionHistory.push({
+        type: "opponentMiss",
+        amount: points,
+        period: liveGameState.period,
+        description: `Opponent — Missed ${points}`
+    });
+
+    chartLastAction({ side: "opponent", playerId: null, made: false, points });
+
+    renderOpponentScoring();
+    renderLastAction();
+    saveLiveGameState();
+}
+
+// Whether the red MISS 2 / MISS 3 buttons show in this game.
+function isOpponentMissTrackingOn() {
+    return Boolean(
+        isOpponentScoringOn() &&
+        isShotChartAvailable() &&
+        liveGameState?.shotChart?.opponent === "all"
+    );
+}
+
 // The entries the red opponent UNDO takes back: opponent baskets, and taps on
 // the red opponent stat cards shown in this game (− and + alike).
 function isOpponentAction(action) {
-    if (action.type === "opponentPoints") {
+    if (action.type === "opponentPoints" || action.type === "opponentMiss") {
         return true;
     }
 
@@ -4130,10 +4212,11 @@ function undoOpponentPoints() {
 
         if (action.type === "opponentPoints") {
             removeScoringLogEvent(action.scoringEventId);
-        } else {
+        } else if (action.type !== "opponentMiss") {
             reverseTeamCount(action.statKey, action);
         }
 
+        unchartAction(action);
         liveActionHistory.splice(i, 1);
 
         renderTeamStatButtons();
@@ -4193,6 +4276,14 @@ function renderOpponentScoring() {
 
     controls.hidden = !showPanel;
     controls.classList.toggle("opponentScoringOff", !isOn);
+
+    // Red MISS 2 / MISS 3: only with the opponent chart on made and missed.
+    const showMisses = isOpponentMissTrackingOn();
+
+    controls.classList.toggle("opponentMissesOn", showMisses);
+    controls.querySelectorAll("[data-opponent-miss]").forEach((button) => {
+        button.hidden = !showMisses;
+    });
 
     document
         .getElementById("liveGameScreen")
@@ -5030,6 +5121,158 @@ function getPlayerMissTotal(playerId, shotType) {
     );
 }
 
+// Shot charts (shotchart.js): after a 2 or 3 is recorded, its shot is added to
+// the chart (no location yet) before the tracker saves, and the court opens.
+// Does nothing when the chart is off, for free throws, or on an older page
+// without shotchart.js.
+function chartLastAction(info) {
+    if (!isShotChartAvailable()) {
+        updateShotChartUnavailableNotice();
+        return;
+    }
+
+    try {
+        noteChartedShot(liveActionHistory[liveActionHistory.length - 1], info);
+    } catch (error) {
+        // The stat is already recorded; only the location is lost.
+        stopShotChartAfterProblem(error);
+    }
+}
+
+// Undo: the action's charted shot goes with it (even if shotchart.js
+// isn't working, so the chart never keeps a shot whose stat was undone).
+function unchartAction(action) {
+    if (!action || !action.shotId) {
+        return;
+    }
+
+    if (isShotChartAvailable()) {
+        try {
+            removeShotForAction(action);
+            return;
+        } catch (error) {
+            stopShotChartAfterProblem(error);
+        }
+    }
+
+    if (liveGameState && Array.isArray(liveGameState.shots)) {
+        liveGameState.shots = liveGameState.shots.filter(
+            (shot) => shot.id !== action.shotId
+        );
+    }
+}
+
+// Whether the shot chart part of Court94 (shotchart.js) loaded completely
+// and hasn't failed during this visit. When it isn't available, stat
+// tracking carries on normally and the coach is told that shot locations
+// can't be recorded.
+let shotChartProblem = false;
+
+function isShotChartAvailable() {
+    return (
+        !shotChartProblem &&
+        window.court94ShotChartLoaded === true &&
+        typeof noteChartedShot === "function"
+    );
+}
+
+// Whether the game in progress uses a shot chart for either team (read
+// straight from the game, without shotchart.js).
+function liveGameUsesShotChart() {
+    const chart = liveGameState && liveGameState.shotChart;
+
+    return Boolean(
+        chart &&
+        ((chart.team && chart.team !== "off") ||
+            (chart.opponent && chart.opponent !== "off"))
+    );
+}
+
+function stopShotChartAfterProblem(error) {
+    shotChartProblem = true;
+    console.error("Shot chart stopped:", error);
+
+    // Never leave the court or its tap shield covering the tracker.
+    ["shotLocationLayer", "shotTapShield"].forEach((id) => {
+        const element = document.getElementById(id);
+
+        if (element) {
+            element.hidden = true;
+        }
+    });
+
+    document.body.classList.remove("shotLayerOpen");
+    updateShotChartUnavailableNotice();
+
+    if (liveGameState) {
+        renderOpponentScoring();
+    }
+}
+
+// Runs one shot chart step; if shotchart.js is missing or fails, returns
+// null and the game carries on without the chart.
+function tryShotChart(work) {
+    if (!isShotChartAvailable()) {
+        return null;
+    }
+
+    try {
+        return work();
+    } catch (error) {
+        stopShotChartAfterProblem(error);
+        return null;
+    }
+}
+
+// Game Setup / Edit Game Setup when shotchart.js isn't working: the choices
+// are replaced by a short explanation (the game is tracked without a chart;
+// an existing chart's settings are left as they are).
+function showShotChartChoicesUnavailable() {
+    const box = document.getElementById("gameShotChartChoices");
+
+    if (box) {
+        box.innerHTML =
+            '<p class="lineupNote lineupNoteWarn" role="status">' +
+            "Shot charts aren't available right now. All other stats can be tracked normally. " +
+            "Closing and reopening Court94 may bring shot charts back.</p>";
+    }
+}
+
+// A game report when shotchart.js isn't working: games with a chart say it
+// can't be shown (the saved shots are kept); other games look as before.
+function showShotChartReportUnavailable(view, game) {
+    const ids = {
+        live: ["liveSummaryShotChartCard", "liveSummaryShotChart"],
+        screen: ["summaryShotChartCard", "summaryShotChart"]
+    }[view];
+    const card = ids && document.getElementById(ids[0]);
+    const body = ids && document.getElementById(ids[1]);
+
+    if (!card || !body) {
+        return;
+    }
+
+    const chart = game && game.shotChart;
+    const hasChart = Boolean(
+        (Array.isArray(game && game.shots) && game.shots.length) ||
+        (chart && ((chart.team && chart.team !== "off") || (chart.opponent && chart.opponent !== "off")))
+    );
+
+    card.hidden = !hasChart;
+    body.innerHTML = hasChart
+        ? '<p class="lineupNote lineupNoteWarn" role="status">' +
+          "The shot chart can't be shown right now. Its shot locations are saved with this game.</p>"
+        : "";
+}
+
+function updateShotChartUnavailableNotice() {
+    const notice = document.getElementById("shotChartUnavailableNotice");
+
+    if (notice) {
+        notice.hidden = !(liveGameUsesShotChart() && !isShotChartAvailable());
+    }
+}
+
 function recordPlayerPoints(points) {
     const team = getSelectedTeam();
 
@@ -5075,6 +5318,8 @@ function recordPlayerPoints(points) {
             }`
     });
 
+    chartLastAction({ side: "team", playerId: player.id, made: true, points });
+
     renderPlayerBench();
 renderPlayerStatButtons();
 renderTeamStatButtons();
@@ -5114,6 +5359,8 @@ function recordPlayerMiss(shotType) {
         description:
             `#${player.number || "—"} ${player.name} — ${shot.label} Miss`
     });
+
+    chartLastAction({ side: "team", playerId: player.id, made: false, points: shot.points });
 
     renderPlayerStatButtons();
     renderLastAction();
@@ -5339,6 +5586,13 @@ if (statKey === "threePointers") {
           } — Miss`
     });
 
+    chartLastAction({
+        side: "team",
+        playerId: null,
+        made: result === "make",
+        points: statKey === "threePointers" ? 3 : statKey === "fieldGoals" ? 2 : 1
+    });
+
     renderTeamStatButtons();
     renderLastAction();
 
@@ -5382,6 +5636,7 @@ function undoShootingResult(statKey) {
         );
 
         removeScoringLogEvent(action.scoringEventId);
+        unchartAction(action);
         liveActionHistory.splice(actionIndex, 1);
 
         renderTeamStatButtons();
@@ -5472,6 +5727,7 @@ function undoShootingResult(statKey) {
         }
     }
 }
+    unchartAction(action);
     liveActionHistory.splice(actionIndex, 1);
 
     renderTeamStatButtons();
@@ -6242,6 +6498,12 @@ function renderGameSummarySections(view, game, team, options = {}) {
             renderSummaryPlayerTables(game, team, periods);
     }
 
+    // Shot chart section (shotchart.js); hidden for games without a chart.
+    // If shotchart.js isn't working, a game that has one says so instead.
+    if (tryShotChart(() => (renderShotChartReport(view, game, team, periods), true)) === null) {
+        showShotChartReportUnavailable(view, game);
+    }
+
     summaryRedraw[view] = () =>
         renderGameSummarySections(view, game, team, options);
 }
@@ -6778,6 +7040,15 @@ participationTracked:
           scoringTracking: liveGameState.scoringTracking
       }
     : {}),
+// Shot charts (only for games that used them): settings, every change, and
+// the shots exactly as charted.
+...(liveGameState.shotChart || Array.isArray(liveGameState.shots)
+    ? {
+          shotChart: liveGameState.shotChart,
+          shotChartTracking: liveGameState.shotChartTracking || [],
+          shots: liveGameState.shots || []
+      }
+    : {}),
         completedAt: new Date().toISOString()
     };
 
@@ -7184,6 +7455,7 @@ if (action.statKey === "turnovers") {
         }
 
         removeScoringLogEvent(action.scoringEventId);
+        unchartAction(action);
         liveActionHistory.splice(index, 1);
 
         renderPlayerBench();
@@ -7200,6 +7472,8 @@ updateLiveTeamPointTotal();
 function undoLastAction() {
     const lastAction =
         liveActionHistory.pop();
+
+    unchartAction(lastAction);
 
     // Only for baskets this Undo actually takes back, so the lineup log
     // always matches the score.
@@ -7520,6 +7794,11 @@ document.getElementById(
 
     renderGameStatChoices(team);
 
+    // Shot charts: the team's last choices (Off for teams that have none).
+    if (tryShotChart(() => (renderShotChartChoices(getTeamShotChartPreferences(team)), true)) === null) {
+        showShotChartChoicesUnavailable();
+    }
+
     showScreen("gameConfirmation");
 }
 
@@ -7615,6 +7894,14 @@ function openLiveGameSetupEditor() {
         team,
         liveGameState.gameStarters || []
     );
+
+    // Shot charts: this game's current choices.
+    if (tryShotChart(() => (renderShotChartChoices({
+        team: getShotChartSetting(liveGameState, "team"),
+        opponent: getShotChartSetting(liveGameState, "opponent")
+    }), true)) === null) {
+        showShotChartChoicesUnavailable();
+    }
 
     showScreen("gameConfirmation");
 }
@@ -9346,6 +9633,14 @@ document
     .forEach((button) => {
         button.addEventListener("click", () => {
             recordOpponentPoints(Number(button.dataset.opponentPoints));
+        });
+    });
+
+document
+    .querySelectorAll("[data-opponent-miss]")
+    .forEach((button) => {
+        button.addEventListener("click", () => {
+            recordOpponentMiss(Number(button.dataset.opponentMiss));
         });
     });
 

@@ -1,0 +1,991 @@
+// Court94 shot charts (Stage 1): recording shot locations for our team and
+// the opponent, and the shot chart section of a game's Summary.
+//
+// How it fits the tracker (script.js):
+// - The stat is always recorded first, exactly as before. Then the shot is
+//   added to liveGameState.shots WITHOUT a location, in the same save, and the
+//   court opens. If Court94 closes before the coach taps a spot, the stat is
+//   kept and the shot simply has no location (the same as Skip).
+// - One tap anywhere on the court stores the exact spot and closes it.
+// - Undo of a charted action removes exactly its shot (action.shotId).
+// - With both charts Off nothing opens and nothing changes.
+//
+// Data (inside the game, saved with it, in backups and the recovery copy):
+//   shotChart:         { team, opponent }  each "off" | "made" | "all"
+//   shotChartTracking: [{ period, actionCount, team, opponent }]  every setting
+//   shots: [{ id, side: "team" | "opponent", playerId, made, points: 2 | 3,
+//             x, y, period, mode, court: "hs" }]
+//   x: 0 (left sideline) to 1 (right sideline); y: 0 (baseline) to 1
+//   (half-court line); both null when no location was recorded. Zones are
+//   worked out from x and y only when a report is shown, never stored.
+// A team record keeps the last choices in shotChartPreferences.
+
+const SHOT_CHART_MODES = ["off", "made", "all"];
+const SHOT_CHART_COURT = "hs";
+
+// ---------- Court geometry (high school court, basket at the top) ----------
+// Feet: x from -25 (left sideline) to 25, y from 0 (baseline) to 42 (half-court).
+
+const SHOT_COURT = (() => {
+    const R = 19.75, BY = 5.25, D = Math.PI / 180;
+    const TH = Math.atan(6 / 13.75), P26 = 71.6 * D, P19 = 53 * D, HALF = 42;
+    const ap = (a) => [R * Math.sin(a), BY + R * Math.cos(a)];
+
+    // Arc points on a fixed 1-degree grid, so neighbouring zones share
+    // exactly the same edge.
+    const arc = (a, b) => {
+        const lo = Math.min(a, b), hi = Math.max(a, b), grid = [lo];
+
+        for (let d = Math.ceil(lo / D + 1e-9); d < hi / D - 1e-9; d += 1) {
+            grid.push(d * D);
+        }
+
+        grid.push(hi);
+
+        if (b < a) {
+            grid.reverse();
+        }
+
+        return grid.map(ap);
+    };
+
+    const side = (s) => {
+        const A19 = ap(s * P19);
+        const S19 = [s * 25, A19[1] + 2];
+        const H = [s * (HALF - BY) * Math.tan(TH), HALF];
+
+        return {
+            corner: [[s * 25, 0], [s * 19.75, 0], [s * 19.75, BY]].concat(arc(s * Math.PI / 2, s * P19), [S19]),
+            base: [[s * 6, 0], [s * 6, 9]].concat(arc(s * P26, s * Math.PI / 2), [[s * 19.75, 0]]),
+            mid: [[s * 6, 9]].concat(arc(s * P26, s * TH), [[s * 6, 19]]),
+            wing: [S19, [s * 25, HALF], H].concat(arc(s * TH, s * P19)),
+            H
+        };
+    };
+
+    const L = side(-1), Rt = side(1);
+
+    // Approved 11 zones (owner, 2026-12-09). The numbers are internal only;
+    // coaches see the names.
+    const zones = [
+        { n: 1, name: "Left corner three", three: true, pts: L.corner, at: [-22.4, 8.6] },
+        { n: 2, name: "Left baseline two", three: false, pts: L.base, at: [-12.8, 4.6] },
+        { n: 3, name: "Paint", three: false, pts: [[-6, 0], [6, 0], [6, 19], [-6, 19]], at: [0, 12.5] },
+        { n: 4, name: "Right baseline two", three: false, pts: Rt.base, at: [12.8, 4.6] },
+        { n: 5, name: "Right corner three", three: true, pts: Rt.corner, at: [22.4, 8.6] },
+        { n: 6, name: "Left wing midrange", three: false, pts: L.mid, at: [-11.6, 15.2] },
+        { n: 7, name: "Right wing midrange", three: false, pts: Rt.mid, at: [11.6, 15.2] },
+        { n: 8, name: "Central midrange", three: false, pts: [[-6, 19], [6, 19]].concat(arc(TH, -TH)), at: [0, 21.6] },
+        { n: 9, name: "Left wing three", three: true, pts: L.wing, at: [-19.6, 30] },
+        { n: 10, name: "Top of the key three", three: true, pts: [ap(-TH), L.H, Rt.H].concat(arc(TH, -TH)), at: [0, 34] },
+        { n: 11, name: "Right wing three", three: true, pts: Rt.wing, at: [19.6, 30] }
+    ];
+
+    const circle = (cx, cy, r, a, b, step) => {
+        const out = [];
+
+        for (let t = a; t <= b + 1e-9; t += step) {
+            out.push([cx + r * Math.sin(t * D), cy + r * Math.cos(t * D)]);
+        }
+
+        return out;
+    };
+
+    const lines = [
+        { pts: [[-25, 0], [25, 0], [25, 42], [-25, 42], [-25, 0]], w: 3 },
+        { pts: [[-6, 0], [-6, 19], [6, 19], [6, 0]], w: 2.5 },
+        { pts: [[-R, 0], [-R, BY]].concat(circle(0, BY, R, -90, 90, 2), [[R, BY], [R, 0]]), w: 2.5 },
+        { pts: circle(0, 19, 6, -90, 90, 6), w: 2.5 },
+        { pts: circle(0, 19, 6, 90, 270, 6), w: 2, dash: true },
+        { pts: circle(0, 42, 6, 90, 270, 6), w: 2.5 },
+        { pts: [[-3, 4], [3, 4]], w: 4 },
+        { pts: [[0, 4], [0, 4.5]], w: 2.5 }
+    ];
+
+    [-1, 1].forEach((s) => {
+        lines.push({ pts: [[s * 6, 7], [s * 6.67, 7], [s * 6.67, 8], [s * 6, 8]], w: 2 });
+        [11.17, 14.33, 17.5].forEach((y) => lines.push({ pts: [[s * 6, y], [s * 6.67, y]], w: 2 }));
+        lines.push({ pts: [[s * 25, 28], [s * 23, 28]], w: 2 });
+    });
+
+    return { zones, lines, rim: [0, BY] };
+})();
+
+function isPointInShotZone(x, y, pts) {
+    let inside = false;
+
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i, i += 1) {
+        const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+            inside = !inside;
+        }
+    }
+
+    return inside;
+}
+
+// The zone of a stored position (x, y from 0 to 1), or null without one.
+function getShotZone(shot) {
+    if (!shot || typeof shot.x !== "number" || typeof shot.y !== "number") {
+        return null;
+    }
+
+    const fx = shot.x * 50 - 25;
+    const fy = shot.y * 42;
+
+    for (const zone of SHOT_COURT.zones) {
+        if (isPointInShotZone(fx, fy, zone.pts)) {
+            return zone;
+        }
+    }
+
+    // Exactly on a boundary line: the nearest zone.
+    let best = null, bestDistance = Infinity;
+
+    for (const zone of SHOT_COURT.zones) {
+        const distance = Math.hypot(fx - zone.at[0], fy - zone.at[1]);
+
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = zone;
+        }
+    }
+
+    return best;
+}
+
+// SVG of the half court. viewBox units: 10 per foot, plus a 1 ft margin.
+const SHOT_VIEW_W = 520;
+const SHOT_VIEW_H = 440;
+
+function shotViewX(x) {
+    return (260 + x * 10).toFixed(1);
+}
+
+function shotViewY(y) {
+    return (10 + y * 10).toFixed(1);
+}
+
+function shotPath(pts, close) {
+    return "M" + pts.map((p) => `${shotViewX(p[0])} ${shotViewY(p[1])}`).join(" L") + (close ? " Z" : "");
+}
+
+// options: { zoneFills: {n: colour}, zoneText: {n: {text, color}}, shots, faintZones }
+function buildShotCourtSvg(options = {}) {
+    const zoneMarkup = SHOT_COURT.zones
+        .map((zone) => {
+            const fill = options.zoneFills?.[zone.n] || "none";
+            const stroke = options.zoneFills ? "#ffffff" : "rgba(11, 58, 111, 0.28)";
+            const width = options.zoneFills ? 2.5 : 1.5;
+            const dash = options.zoneFills ? "" : ` stroke-dasharray="7 6"`;
+
+            return `<path d="${shotPath(zone.pts, true)}" fill="${fill}" stroke="${stroke}" stroke-width="${width}"${dash} stroke-linejoin="round"></path>`;
+        })
+        .join("");
+
+    const lineMarkup = SHOT_COURT.lines
+        .map((line) => `<path d="${shotPath(line.pts, false)}" fill="none" stroke="#0b3a6f" stroke-width="${line.w}"${line.dash ? ` stroke-dasharray="6 6"` : ""} stroke-linecap="round" stroke-linejoin="round"></path>`)
+        .join("");
+
+    const textMarkup = options.zoneText
+        ? SHOT_COURT.zones
+              .map((zone) => {
+                  const label = options.zoneText[zone.n];
+
+                  if (!label) {
+                      return "";
+                  }
+
+                  return `<text x="${shotViewX(zone.at[0])}" y="${(Number(shotViewY(zone.at[1])) + 6).toFixed(1)}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="800" fill="${label.color}">${escapeShotText(label.text)}</text>`;
+              })
+              .join("")
+        : "";
+
+    const dotMarkup = (options.shots || [])
+        .filter((shot) => typeof shot.x === "number" && typeof shot.y === "number")
+        .map((shot) => {
+            const colour = shot.side === "opponent" ? "#b42318" : "#0b3a6f";
+            const cx = shotViewX(shot.x * 50 - 25), cy = shotViewY(shot.y * 42);
+
+            return shot.made
+                ? `<circle cx="${cx}" cy="${cy}" r="6" fill="${colour}" stroke="#ffffff" stroke-width="1.5"></circle>`
+                : `<circle cx="${cx}" cy="${cy}" r="5.5" fill="#ffffff" stroke="${colour}" stroke-width="2.5"></circle>`;
+        })
+        .join("");
+
+    return `
+        <rect x="0" y="0" width="${SHOT_VIEW_W}" height="${SHOT_VIEW_H}" fill="#e9eef5"></rect>
+        <path d="${shotPath([[-25, 0], [25, 0], [25, 42], [-25, 42]], true)}" fill="#fbf6ea"></path>
+        ${zoneMarkup}
+        ${lineMarkup}
+        <circle cx="${shotViewX(0)}" cy="${shotViewY(SHOT_COURT.rim[1])}" r="7.5" fill="none" stroke="#b42318" stroke-width="2.5"></circle>
+        ${textMarkup}
+        ${dotMarkup}
+    `;
+}
+
+function escapeShotText(text) {
+    return typeof escapeHtml === "function"
+        ? escapeHtml(text ?? "")
+        : String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+// ---------- Settings ----------
+
+function normalizeShotChartMode(value) {
+    return SHOT_CHART_MODES.includes(value) ? value : "off";
+}
+
+function getShotChartSetting(game, side) {
+    return normalizeShotChartMode(game?.shotChart?.[side]);
+}
+
+// The choices to show in Game Setup: the team's last ones (older team records
+// have none: Off).
+function getTeamShotChartPreferences(team) {
+    const saved = team?.shotChartPreferences;
+
+    return {
+        team: normalizeShotChartMode(saved?.team),
+        opponent: normalizeShotChartMode(saved?.opponent)
+    };
+}
+
+const SHOT_CHART_CHOICE_LABELS = [
+    ["off", "Off"],
+    ["made", "Made shots only"],
+    ["all", "Made and missed shots"]
+];
+
+function renderShotChartChoices(choices) {
+    const container = document.getElementById("gameShotChartChoices");
+
+    if (!container) {
+        return;
+    }
+
+    const group = (side, title) => `
+        <div class="shotChartChoiceGroup">
+            <span class="shotChartChoiceTitle">${title}</span>
+            <div class="shotChartChoiceRow" role="radiogroup" aria-label="${title}">
+                ${SHOT_CHART_CHOICE_LABELS.map(([value, label]) => `
+                    <label class="shotChartChoice shotChartChoice-${side}">
+                        <input type="radio" name="shotChart-${side}" value="${value}" ${choices[side] === value ? "checked" : ""}>
+                        <span>${label}</span>
+                    </label>
+                `).join("")}
+            </div>
+            <p class="shotChartChoiceNote" data-shot-chart-note="${side}"></p>
+        </div>
+    `;
+
+    container.innerHTML =
+        group("team", "Our Team Shot Chart") +
+        group("opponent", "Opponent Shot Chart");
+
+    if (!container.dataset.connected) {
+        container.dataset.connected = "true";
+        container.addEventListener("change", () => updateShotChartChoiceNotes(true));
+    }
+
+    updateShotChartChoiceNotes(false);
+}
+
+function readShotChartChoices() {
+    const read = (side) =>
+        normalizeShotChartMode(
+            document.querySelector(`input[name="shotChart-${side}"]:checked`)?.value
+        );
+
+    return { team: read("team"), opponent: read("opponent") };
+}
+
+// The notes under the choices, and the stat choices each one needs.
+function updateShotChartChoiceNotes(applyToStats) {
+    const choices = readShotChartChoices();
+    const notes = {
+        team:
+            choices.team === "all"
+                ? "Individual Shooting Stats is on: made and missed shots use the MISS 2 and MISS 3 buttons on the player cards."
+                : choices.team === "made"
+                    ? "The court opens after a made 2 or 3."
+                    : "",
+        opponent:
+            choices.opponent === "all"
+                ? "Opponent Scoring is on, and red MISS 2 and MISS 3 buttons are added."
+                : choices.opponent === "made"
+                    ? "Opponent Scoring is on: the court opens after the red +2 and +3."
+                    : ""
+    };
+
+    Object.entries(notes).forEach(([side, text]) => {
+        const note = document.querySelector(`[data-shot-chart-note="${side}"]`);
+
+        if (note) {
+            note.textContent = text;
+            note.hidden = !text;
+        }
+    });
+
+    if (!applyToStats) {
+        return;
+    }
+
+    const tick = (selector) => {
+        const box = document.querySelector(selector);
+
+        if (box && !box.checked) {
+            box.checked = true;
+        }
+    };
+
+    if (choices.team === "all") {
+        tick('[data-game-player-stat="points"]');
+        tick('[data-game-player-stat="individualShooting"]');
+    }
+
+    if (choices.team !== "off") {
+        tick('[data-game-player-stat="points"]');
+    }
+
+    if (choices.opponent !== "off") {
+        tick('[data-game-team-stat="opponentScoring"]');
+    }
+}
+
+// Adds the stats a chosen chart needs to the game's stat lists (in place),
+// in case one was unticked after choosing the chart.
+function applyShotChartRequirements(choices, teamStatKeys, playerStatKeys) {
+    const add = (list, key) => {
+        if (!list.includes(key)) {
+            list.push(key);
+        }
+    };
+
+    if (choices.team !== "off") {
+        add(playerStatKeys, "points");
+    }
+
+    if (choices.team === "all") {
+        add(playerStatKeys, "individualShooting");
+    }
+
+    if (choices.opponent !== "off") {
+        add(teamStatKeys, "opponentScoring");
+    }
+}
+
+// A new game: its settings and an empty chart. With both charts Off the game
+// is saved exactly as before (no shot chart fields at all).
+function startShotChart(state, choices) {
+    if (choices.team === "off" && choices.opponent === "off") {
+        return;
+    }
+
+    state.shotChart = { team: choices.team, opponent: choices.opponent };
+    state.shotChartTracking = [
+        { period: state.period, actionCount: 0, team: choices.team, opponent: choices.opponent }
+    ];
+    state.shots = [];
+}
+
+// Edit Game Setup: a change is noted with the period and the moment; shots
+// already charted are kept whatever the new settings.
+function updateShotChartSettings(state, choices, actionCount) {
+    const before = {
+        team: getShotChartSetting(state, "team"),
+        opponent: getShotChartSetting(state, "opponent")
+    };
+
+    // Nothing chosen and nothing charted before: the game stays as it was.
+    if (before.team === choices.team && before.opponent === choices.opponent) {
+        return;
+    }
+
+    if (!Array.isArray(state.shots)) {
+        state.shots = [];
+    }
+
+    if (!Array.isArray(state.shotChartTracking)) {
+        // Charts were off until now (or the game began before shot charts).
+        state.shotChartTracking = [{
+            period: state.gameFormat === "Halves" ? "1st Half" : "Q1",
+            actionCount: 0,
+            team: "off",
+            opponent: "off"
+        }];
+    }
+
+    state.shotChart = { team: choices.team, opponent: choices.opponent };
+    state.shotChartTracking.push({
+        period: state.period,
+        actionCount,
+        team: choices.team,
+        opponent: choices.opponent
+    });
+}
+
+// Remembers the choices in the team record for its next game. Not critical:
+// if saving fails the team is left exactly as it was.
+function rememberShotChartChoices(team, choices) {
+    if (!team || typeof saveTeams !== "function") {
+        return;
+    }
+
+    const current = getTeamShotChartPreferences(team);
+
+    // Unchanged (including a team that has never used shot charts and keeps
+    // them Off): the team record is not touched.
+    if (current.team === choices.team && current.opponent === choices.opponent) {
+        return;
+    }
+
+    const previous = team.shotChartPreferences;
+    const hadPreferences = Object.prototype.hasOwnProperty.call(team, "shotChartPreferences");
+
+    team.shotChartPreferences = { team: choices.team, opponent: choices.opponent };
+
+    if (!saveTeams()) {
+        if (hadPreferences) {
+            team.shotChartPreferences = previous;
+        } else {
+            delete team.shotChartPreferences;
+        }
+    }
+}
+
+// ---------- Recording ----------
+
+// Called by the tracker right after it records a shot and before it saves.
+// info: { side: "team" | "opponent", playerId, made, points }
+function noteChartedShot(action, info) {
+    if (!liveGameState || !action || ![2, 3].includes(info.points)) {
+        return null;
+    }
+
+    const mode = getShotChartSetting(liveGameState, info.side);
+
+    if (mode === "off" || (mode === "made" && !info.made)) {
+        return null;
+    }
+
+    if (!Array.isArray(liveGameState.shots)) {
+        liveGameState.shots = [];
+    }
+
+    const shot = {
+        id: crypto.randomUUID(),
+        side: info.side,
+        playerId: info.playerId || null,
+        made: Boolean(info.made),
+        points: info.points,
+        x: null,
+        y: null,
+        period: liveGameState.period,
+        mode,
+        court: SHOT_CHART_COURT
+    };
+
+    liveGameState.shots.push(shot);
+    action.shotId = shot.id;
+    openShotLocation(shot);
+
+    return shot;
+}
+
+// Undo: the action's shot goes with it.
+function removeShotForAction(action) {
+    if (!action?.shotId || !liveGameState || !Array.isArray(liveGameState.shots)) {
+        return;
+    }
+
+    liveGameState.shots = liveGameState.shots.filter((shot) => shot.id !== action.shotId);
+
+    if (shotLocation.shotId === action.shotId) {
+        closeShotLocation(false);
+    }
+}
+
+// ---------- The court after a shot ----------
+
+const SHOT_TAP_GUARD_MS = 300;       // taps right after it opens: a double tap
+const SHOT_SHIELD_MS = 250;          // after it closes: the second tap of a double tap
+
+const shotLocation = { shotId: null, openedAt: 0, shieldTimer: null };
+
+function getShotLayer() {
+    let layer = document.getElementById("shotLocationLayer");
+
+    if (layer) {
+        return layer;
+    }
+
+    layer = document.createElement("div");
+    layer.id = "shotLocationLayer";
+    layer.className = "shotLayer";
+    layer.hidden = true;
+    layer.innerHTML = `
+        <div class="shotLayerBar">
+            <div class="shotLayerWho">
+                <strong id="shotLayerShooter"></strong>
+                <span id="shotLayerResult" class="shotLayerResult"></span>
+            </div>
+            <button id="shotLayerSkip" class="shotLayerSkip" type="button">Skip</button>
+        </div>
+        <div class="shotLayerCourtArea">
+            <svg id="shotLayerCourt" class="shotLayerCourt" viewBox="0 0 ${SHOT_VIEW_W} ${SHOT_VIEW_H}" role="img" aria-label="Half court: tap where the shot was taken">${buildShotCourtSvg()}</svg>
+        </div>
+    `;
+
+    const shield = document.createElement("div");
+    shield.id = "shotTapShield";
+    shield.className = "shotTapShield";
+    shield.hidden = true;
+
+    document.body.appendChild(layer);
+    document.body.appendChild(shield);
+
+    layer.querySelector("#shotLayerCourt").addEventListener("click", onShotCourtTap);
+    layer.querySelector("#shotLayerSkip").addEventListener("click", () => {
+        if (Date.now() - shotLocation.openedAt < SHOT_TAP_GUARD_MS) {
+            return;
+        }
+
+        closeShotLocation(true);
+    });
+
+    window.addEventListener("resize", sizeShotCourt);
+    window.visualViewport?.addEventListener("resize", sizeShotCourt);
+
+    return layer;
+}
+
+// The court as large as the screen allows, proportions unchanged.
+function sizeShotCourt() {
+    const layer = document.getElementById("shotLocationLayer");
+
+    if (!layer || layer.hidden) {
+        return;
+    }
+
+    const area = layer.querySelector(".shotLayerCourtArea");
+    const court = layer.querySelector("#shotLayerCourt");
+    const style = getComputedStyle(area);
+    const width = area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const height = area.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const scale = Math.max(0.1, Math.min(width / SHOT_VIEW_W, height / SHOT_VIEW_H));
+
+    court.style.width = `${Math.floor(SHOT_VIEW_W * scale)}px`;
+    court.style.height = `${Math.floor(SHOT_VIEW_H * scale)}px`;
+}
+
+function describeShooter(shot) {
+    if (shot.side === "opponent") {
+        return liveGameState?.opponent || "Opponent";
+    }
+
+    if (!shot.playerId) {
+        return "Team (shooter not known)";
+    }
+
+    const player = (typeof getSelectedTeam === "function" ? getSelectedTeam() : null)
+        ?.roster?.find((item) => item.id === shot.playerId);
+
+    return player ? `#${player.number || "—"} ${player.name}` : "Player";
+}
+
+function openShotLocation(shot) {
+    const layer = getShotLayer();
+
+    shotLocation.shotId = shot.id;
+    shotLocation.openedAt = Date.now();
+
+    layer.querySelector("#shotLayerShooter").textContent = describeShooter(shot);
+
+    const result = layer.querySelector("#shotLayerResult");
+    result.textContent = `${shot.made ? "MADE" : "MISSED"} ${shot.points}`;
+    result.className = `shotLayerResult ${shot.made ? "isMade" : "isMissed"} ${shot.side === "opponent" ? "isOpponent" : "isTeam"}`;
+
+    layer.hidden = false;
+    document.body.classList.add("shotLayerOpen");
+    sizeShotCourt();
+}
+
+function closeShotLocation(withShield) {
+    const layer = document.getElementById("shotLocationLayer");
+
+    shotLocation.shotId = null;
+
+    if (layer) {
+        layer.hidden = true;
+    }
+
+    document.body.classList.remove("shotLayerOpen");
+
+    // A quick second tap must not reach the tracker underneath.
+    const shield = document.getElementById("shotTapShield");
+
+    if (withShield && shield) {
+        shield.hidden = false;
+        clearTimeout(shotLocation.shieldTimer);
+        shotLocation.shieldTimer = setTimeout(() => {
+            shield.hidden = true;
+        }, SHOT_SHIELD_MS);
+    }
+}
+
+function onShotCourtTap(event) {
+    if (!shotLocation.shotId || Date.now() - shotLocation.openedAt < SHOT_TAP_GUARD_MS) {
+        return;
+    }
+
+    // The court's drawn area (the SVG keeps its proportions inside its box).
+    const court = event.currentTarget;
+    const rect = court.getBoundingClientRect();
+    const scale = Math.min(rect.width / SHOT_VIEW_W, rect.height / SHOT_VIEW_H);
+    const offsetX = (rect.width - SHOT_VIEW_W * scale) / 2;
+    const offsetY = (rect.height - SHOT_VIEW_H * scale) / 2;
+    const vx = (event.clientX - rect.left - offsetX) / scale;
+    const vy = (event.clientY - rect.top - offsetY) / scale;
+    const feetX = Math.max(-25, Math.min(25, (vx - 260) / 10));
+    const feetY = Math.max(0, Math.min(42, (vy - 10) / 10));
+    const shot = (liveGameState?.shots || []).find((item) => item.id === shotLocation.shotId);
+
+    if (shot) {
+        shot.x = Number(((feetX + 25) / 50).toFixed(4));
+        shot.y = Number((feetY / 42).toFixed(4));
+
+        if (typeof saveLiveGameState === "function") {
+            saveLiveGameState();
+        }
+    }
+
+    closeShotLocation(true);
+}
+
+// ---------- The Summary's shot chart section ----------
+
+const shotReportIds = {
+    live: { card: "liveSummaryShotChartCard", body: "liveSummaryShotChart" },
+    screen: { card: "summaryShotChartCard", body: "summaryShotChart" }
+};
+
+const shotReportState = {
+    live: { key: null, side: "team", player: "all", period: "game", view: "shots" },
+    screen: { key: null, side: "team", player: "all", period: "game", view: "shots" }
+};
+
+const shotReportArgs = {};
+
+function hasShotChart(game) {
+    return Boolean(
+        (Array.isArray(game?.shots) && game.shots.length) ||
+        getShotChartSetting(game, "team") !== "off" ||
+        getShotChartSetting(game, "opponent") !== "off" ||
+        (Array.isArray(game?.shotChartTracking) &&
+            game.shotChartTracking.some((entry) => entry?.team !== "off" || entry?.opponent !== "off"))
+    );
+}
+
+// Coverage of one side for the whole game: "complete" (made and missed all
+// game), "made" (made shots only all game), "partial" (changed during the
+// game, or on for part of it), "off".
+function getShotCoverage(game, side) {
+    const tracking = Array.isArray(game.shotChartTracking) && game.shotChartTracking.length
+        ? game.shotChartTracking
+        : [{ team: getShotChartSetting(game, "team"), opponent: getShotChartSetting(game, "opponent") }];
+    const modes = tracking.map((entry) => normalizeShotChartMode(entry?.[side]));
+    const unique = [...new Set(modes)];
+
+    if (unique.length === 1) {
+        return unique[0] === "all" ? "complete" : unique[0];
+    }
+
+    return unique.every((mode) => mode === "off") ? "off" : "partial";
+}
+
+// The periods in which a side's chart was on (for "Partial" labels).
+function getShotChartPeriodsOn(game, side, periods) {
+    const tracking = Array.isArray(game.shotChartTracking) ? game.shotChartTracking : [];
+    const on = new Set();
+
+    tracking.forEach((entry, index) => {
+        if (normalizeShotChartMode(entry?.[side]) === "off") {
+            return;
+        }
+
+        const start = periods.indexOf(entry.period);
+        const next = tracking[index + 1];
+        const end = next ? periods.indexOf(next.period) : periods.length - 1;
+
+        for (let i = Math.max(0, start); i <= Math.max(start, end); i += 1) {
+            if (periods[i]) {
+                on.add(periods[i]);
+            }
+        }
+    });
+
+    return periods.filter((period) => on.has(period));
+}
+
+function renderShotChartReport(view, game, team, periods) {
+    const ids = shotReportIds[view];
+    const card = ids && document.getElementById(ids.card);
+    const body = ids && document.getElementById(ids.body);
+
+    if (!card || !body) {
+        return;
+    }
+
+    // Games without a shot chart look exactly as before.
+    if (!hasShotChart(game)) {
+        card.hidden = true;
+        body.innerHTML = "";
+        return;
+    }
+
+    card.hidden = false;
+    shotReportArgs[view] = { game, team, periods };
+
+    const state = shotReportState[view];
+    const key = String(game.id || game.completedGameId || "live");
+
+    if (state.key !== key) {
+        Object.assign(state, { key, side: "team", player: "all", period: "game", view: "shots" });
+    }
+
+    if (state.period !== "game" && !periods.includes(state.period)) {
+        state.period = "game";
+    }
+
+    if (!body.dataset.connected) {
+        body.dataset.connected = "true";
+        body.addEventListener("click", (event) => {
+            const button = event.target.closest("[data-shot-report]");
+
+            if (!button) {
+                return;
+            }
+
+            const raw = button.dataset.shotReport;
+            const field = raw.slice(0, raw.indexOf(":"));
+            const value = raw.slice(raw.indexOf(":") + 1);
+            const current = shotReportState[view];
+
+            current[field] = value;
+
+            if (field === "side") {
+                current.player = "all";
+            }
+
+            const args = shotReportArgs[view];
+
+            if (args) {
+                renderShotChartReport(view, args.game, args.team, args.periods);
+            }
+        });
+    }
+
+    body.innerHTML = buildShotReport(game, team, periods, state);
+}
+
+function buildShotReport(game, team, periods, state) {
+    const isTeam = state.side === "team";
+    const shots = (Array.isArray(game.shots) ? game.shots : []).filter((shot) => shot && shot.side === state.side);
+    const coverage = getShotCoverage(game, state.side);
+    const playerName = (playerId) => {
+        if (!playerId) {
+            return "Team (shooter not known)";
+        }
+
+        const player = team?.roster?.find((item) => item.id === playerId);
+
+        return player ? `#${player.number || "—"} ${player.name}` : "Player";
+    };
+
+    // Filters
+    const players = [...new Set(shots.map((shot) => shot.playerId || ""))];
+    const selected = shots.filter(
+        (shot) =>
+            (state.period === "game" || shot.period === state.period) &&
+            (!isTeam || state.player === "all" || (shot.playerId || "") === state.player)
+    );
+    const located = selected.filter((shot) => getShotZone(shot));
+    const unlocated = selected.filter((shot) => !getShotZone(shot));
+
+    // Zone table. FG% and attempts only from shots charted while misses were
+    // charted too ("all"); made-only shots count for points and makes.
+    const rows = SHOT_COURT.zones.map((zone) => {
+        const inZone = located.filter((shot) => getShotZone(shot).n === zone.n);
+        return summarizeShots(inZone, zone.name);
+    });
+    const noLocationRow = summarizeShots(unlocated, "No location recorded");
+    const totals = summarizeShots(selected, "All charted shots");
+    const maxPoints = Math.max(1, ...rows.map((row) => row.points));
+    const showAttempts = selected.some((shot) => shot.mode === "all");
+
+    const coverageLabel = {
+        complete: ["Complete", "Made and missed shots were charted for the whole game.", "isComplete"],
+        made: ["Made shots only", "Misses were not charted, so there are no shooting percentages.", "isMadeOnly"],
+        partial: ["Partial", `Charted in ${getShotChartPeriodsOn(game, state.side, periods).join(", ") || "part of the game"} only. Percentages use only the shots charted while misses were charted too.`, "isPartial"],
+        off: ["Not charted", "This team's shot chart was off.", "isOff"]
+    }[coverage];
+
+    const chip = (field, value, label, on) =>
+        `<button type="button" class="shotReportChip${on ? " isOn" : ""}" data-shot-report="${field}:${escapeShotText(value)}" aria-pressed="${on}">${escapeShotText(label)}</button>`;
+
+    const sideTabs = [
+        ["team", "Our Team"],
+        ["opponent", game.opponent || "Opponent"]
+    ]
+        .map(([value, label]) => `<button type="button" class="shotReportTab${value === "opponent" ? " isOpponent" : ""}${state.side === value ? " isOn" : ""}" data-shot-report="side:${value}" aria-pressed="${state.side === value}">${escapeShotText(label)}</button>`)
+        .join("");
+
+    const playerChips = isTeam && players.length
+        ? `<div class="shotReportChips" role="group" aria-label="Player">
+               ${chip("player", "all", "All players", state.player === "all")}
+               ${players.map((id) => chip("player", id, playerName(id), state.player === id)).join("")}
+           </div>`
+        : "";
+
+    const periodChips = `<div class="shotReportChips" role="group" aria-label="Period">
+            ${chip("period", "game", "Game", state.period === "game")}
+            ${periods.map((period) => chip("period", period, period, state.period === period)).join("")}
+            <span class="shotReportSpacer"></span>
+            ${chip("view", "shots", "Shots", state.view === "shots")}
+            ${chip("view", "zones", "Zones", state.view === "zones")}
+        </div>`;
+
+    // The court: shots (solid = made, hollow = missed) or shaded zones with
+    // the value written in each.
+    let courtOptions;
+
+    if (state.view === "zones") {
+        const ramp = isTeam
+            ? ["#e6edf6", "#c3d3e8", "#8eaed3", "#4f7db3", "#0b3a6f"]
+            : ["#fbe9e7", "#f5c4be", "#e88a80", "#cf4c3f", "#b42318"];
+        const zoneFills = {}, zoneText = {};
+
+        rows.forEach((row, index) => {
+            const zone = SHOT_COURT.zones[index];
+            const level = showAttempts && isTeam
+                ? (row.attempts ? Math.min(4, Math.floor((row.madeOfAttempts / row.attempts) * 5)) : -1)
+                : (row.points ? Math.min(4, Math.floor(4.99 * row.points / maxPoints)) : -1);
+
+            zoneFills[zone.n] = level < 0 ? "#f4f7fb" : ramp[level];
+            zoneText[zone.n] = {
+                text: showAttempts && isTeam
+                    ? (row.attempts ? `${row.madeOfAttempts}/${row.attempts}` : "–")
+                    : `${row.points} pts`,
+                color: level >= 3 ? "#ffffff" : "#082b52"
+            };
+        });
+
+        courtOptions = { zoneFills, zoneText };
+    } else {
+        courtOptions = { shots: located };
+    }
+
+    const colour = isTeam ? "#0b3a6f" : "#b42318";
+    const legend = state.view === "zones"
+        ? (showAttempts && isTeam ? "Each zone: made / attempted. Darker = higher percentage." : "Each zone: points. Darker = more points.")
+        : `<span class="shotLegendDot" style="background:${colour}"></span>Made` +
+          (showAttempts ? `<span class="shotLegendDot isHollow" style="border-color:${colour}"></span>Missed` : "");
+
+    // What was charted, and what wasn't.
+    const boxScore = getShotBoxScore(game, state.side);
+    const madeCount = selected.filter((shot) => shot.made).length;
+    const accounting = [
+        `${selected.length} charted shot${selected.length === 1 ? "" : "s"} (${madeCount} made)`,
+        unlocated.length
+            ? `${unlocated.length} without a location: counted below, not placed on the court`
+            : "every charted shot has a location",
+        state.period === "game" && (!isTeam || state.player === "all") && boxScore
+            ? boxScore
+            : ""
+    ].filter(Boolean).join(" · ");
+
+    const tableRow = (row, extraClass) => `
+        <tr class="${extraClass || ""}">
+            <th scope="row">${escapeShotText(row.name)}</th>
+            <td>${showAttempts ? (row.attempts ? `${row.madeOfAttempts}–${row.attempts}` : "–") : row.made}</td>
+            <td>${showAttempts && row.attempts ? `${Math.round(100 * row.madeOfAttempts / row.attempts)}%` : "–"}</td>
+            <td>${row.points}</td>
+            <td class="shotBarCell">${extraClass ? "" : `<span class="shotBar"><span style="width:${Math.round(100 * row.points / maxPoints)}%;background:${colour}"></span></span>`}</td>
+        </tr>
+    `;
+
+    return `
+        <div class="shotReportTabs" role="group" aria-label="Team">${sideTabs}</div>
+        <div class="shotReportCoverage">
+            <span class="shotCoverageBadge ${coverageLabel[2]}">${coverageLabel[0]}</span>
+            <span>${escapeShotText(coverageLabel[1])}</span>
+        </div>
+        ${playerChips}
+        ${periodChips}
+        <svg class="shotReportCourt" viewBox="0 0 ${SHOT_VIEW_W} ${SHOT_VIEW_H}" role="img" aria-label="Shot chart">${buildShotCourtSvg(courtOptions)}</svg>
+        <p class="shotReportLegend">${legend}</p>
+        <p class="shotReportAccounting">${escapeShotText(accounting)}</p>
+        <div class="shotReportTableWrap">
+            <table class="shotReportTable">
+                <thead>
+                    <tr>
+                        <th scope="col">Zone</th>
+                        <th scope="col">${showAttempts ? "Made–Att" : "Made"}</th>
+                        <th scope="col">FG%</th>
+                        <th scope="col">Pts</th>
+                        <th scope="col">Points by zone</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rows.map((row) => tableRow(row)).join("")}
+                    ${unlocated.length ? tableRow(noLocationRow, "shotRowNoLocation") : ""}
+                    ${tableRow(totals, "shotRowTotal")}
+                </tbody>
+            </table>
+        </div>
+        ${showAttempts && coverage === "partial" ? `<p class="shotReportNote">Made–Att and FG% use only the shots charted while misses were charted too; points include every charted make.</p>` : ""}
+    `;
+}
+
+function summarizeShots(shots, name) {
+    const withMisses = shots.filter((shot) => shot.mode === "all");
+
+    return {
+        name,
+        made: shots.filter((shot) => shot.made).length,
+        points: shots.filter((shot) => shot.made).reduce((sum, shot) => sum + (shot.points || 0), 0),
+        attempts: withMisses.length,
+        madeOfAttempts: withMisses.filter((shot) => shot.made).length
+    };
+}
+
+// The game's own field-goal numbers, to compare with the chart (only when
+// the chart was complete, so the numbers should match).
+function getShotBoxScore(game, side) {
+    const coverage = getShotCoverage(game, side);
+
+    if (side === "team") {
+        const fieldGoals = game.teamStats?.fieldGoals;
+
+        if (coverage === "complete" && fieldGoals && typeof fieldGoals === "object") {
+            return `box score: ${fieldGoals.made}–${fieldGoals.attempted} field goals`;
+        }
+
+        return "";
+    }
+
+    if (coverage === "complete" || coverage === "made") {
+        const made = (game.scoringLog?.events || []).filter(
+            (event) => event.type === "against" && (event.points === 2 || event.points === 3)
+        ).length;
+
+        return `box score: ${made} made field goals`;
+    }
+
+    return "";
+}
+
+// Last line: shotchart.js loaded completely (script.js checks this before using it).
+window.court94ShotChartLoaded = true;
