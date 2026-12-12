@@ -63,6 +63,21 @@
   - Season reports and averages update automatically (they are calculated from saved games).
   - Linked statistics (for example player points and team field goals, period totals) and lineup plus/minus data must stay consistent; the editing rules need their own specification and approval first.
   - Keep the previous version so a mistaken edit can be undone. The planned cloud database already keeps every revision and refuses edits made from an older version.
+- [ ] **Team Only / Scouting Mode (requested by the owner, December 12, 2026; not yet approved for building; after shot charts Stage 2).**
+  - Purpose: scout other teams from game film without creating individual players or a roster.
+  - No roster or starting five required; no player cards or substitutions.
+  - Large team-level scoring and statistic buttons for both teams.
+  - Optional shot charts for both teams: Made shots only, or Made and missed shots.
+  - Individual game shot charts, and aggregate scouting reports with points per game by zone.
+  - Full offline use, backup protection (including backup validation and Recently Deleted) and future cloud synchronization, like every other game.
+  - Confirmed again by the owner on December 12, 2026: individual game and aggregate scouting reports; full offline, backup and eventual cloud synchronization support. Not to be built until shot charts Stage 2 is complete.
+  - Notes for the specification (to verify when it is designed): the tracker already accepts team-level shots with no shooter (unknown-shooter TEAM buttons), and Stage 1 shot charts already store such shots as team shots with no player. Open questions include how a scouted game is told apart from our own games so it never mixes into our season statistics, which team a scouting game belongs to, and how Stage 2 scouting reports would combine scouted games with games played against that opponent.
+- [ ] **Forced Turnovers (requested by the owner, December 12, 2026; not yet approved for building).**
+  - An optional defensive team statistic: turnovers forced by our defense, told apart from unforced opponent turnovers.
+  - Linked opponent turnovers and steals must be accounted for without double counting, with correct Undo.
+  - Game totals, season averages and defensive reporting.
+  - Untracked games must be told apart from games with zero forced turnovers (never averaged in as zero).
+  - **Existing-code discrepancy to resolve in the specification (found December 12, 2026):** the current statistic stored as `forcedTurnovers` actually counts *all* opponent turnovers, forced and unforced. It is labelled "Opp TO" on the tracker and Game Setup, and "Forced TO's" / "Forced Turnovers" in reports. Saved games and backups already use it with that meaning. The new statistic therefore needs its own stored name (so older games are never reinterpreted), and the report labels need care. One example: the summary comparison pairs our Turnovers with `forcedTurnovers`. Our player steals (`steals`) and the opponent statistics (`opponentSteals`) exist and need clear linking rules.
 - [ ] **Demo vs Team Edition behavior.** Audit whether the intended three-completed-game demo limit is implemented and reliable. Avoid changing plans or pricing without approval.
 
 ## Suggested order for the first paid Claude Code session
