@@ -12,6 +12,9 @@
   - Reports: per game and aggregate, for our team (whole team and each player) and the opponent (team-level scoring and scouting): scoring locations, points by zone, and percentages only where misses were tracked. Incomplete or partial tracking and shots without a location are shown clearly; linked player/team statistics are never counted twice.
   - Must work offline and survive saving, crash recovery, Undo, backups, Recently Deleted and future cloud sync.
   - Not dependent on Recently Deleted testing, cloud sync or the next production release; that preparation work is kept as it is.
+  - Known limitations of Stage 2 Season Shot Charts (recorded December 12, 2026, for future consideration; the owner asked not to expand Stage 2 to address them):
+    - [ ] **Season with no games.** Like the rest of Reports, the Season Shot Charts section appears only when the selected season has at least one completed game. A coach who picks a season with no games cannot reach the "All seasons" option from there; they must pick a season that has games.
+    - [ ] **Opponent names spelled differently.** Opponents are grouped by name, ignoring capitals and extra spaces only. Different spellings of the same school (for example "Central" and "Central HS") appear as separate opponents in the opponent list (each with its game count), so their games are not combined in a single-opponent report. "All opponents" still includes every game.
 
 ## First: safety, inspection, and deployment diagnosis
 
