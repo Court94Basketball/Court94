@@ -5325,3 +5325,51 @@ body.shotLayerOpen {
 .shotChartUnavailableNote[hidden] {
     display: none;
 }
+
+/* Reports: Season Shot Charts (same spacing as Season Lineup Plus/Minus). */
+.reportSeasonShots {
+    margin-top: 28px;
+    padding-top: 24px;
+    border-top: 1px solid #dbe3ec;
+}
+
+.reportSeasonShots h4 {
+    margin: 0 0 14px;
+    color: #082b55;
+    font-size: 21px;
+}
+
+.seasonShotWho {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-bottom: 12px;
+    font-weight: 800;
+    color: var(--navy);
+}
+
+.seasonShotWho select {
+    flex: 1 1 260px;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+}
+
+.seasonShotOptions {
+    margin-bottom: 4px;
+}
+
+.seasonShotOptions .shotReportChip {
+    font-size: 13px;
+}
+
+.reportSeasonShots .lineupNotes {
+    margin-bottom: 12px;
+}
+
+.reportSeasonShots .seasonShotCourt {
+    max-width: 720px;
+    margin: 0 auto;
+}

@@ -197,7 +197,7 @@ function buildShotCourtSvg(options = {}) {
                       return "";
                   }
 
-                  return `<text x="${shotViewX(zone.at[0])}" y="${(Number(shotViewY(zone.at[1])) + 6).toFixed(1)}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="800" fill="${label.color}">${escapeShotText(label.text)}</text>`;
+                  return `<text x="${shotViewX(zone.at[0])}" y="${(Number(shotViewY(zone.at[1])) + 6).toFixed(1)}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="${label.size || 17}" font-weight="800" fill="${label.color}">${escapeShotText(label.text)}</text>`;
               })
               .join("")
         : "";
@@ -985,6 +985,627 @@ function getShotBoxScore(game, side) {
     }
 
     return "";
+}
+
+// ---------- Reports: Season Shot Charts (read-only) ----------
+//
+// Combines the saved games' shots for a team's season. Nothing is stored:
+// every number is worked out from the saved games each time Reports is shown.
+//
+// Rules (approved Dec 12, 2026):
+// - Points per game / Total points: games where that team's chart covered
+//   the whole game ("complete", or "made shots only", which records every
+//   make). Partially charted games only with the switch on. A player's PPG
+//   is divided by those games the player played (zero-point games count).
+// - FG% and Made / attempted: only shots charted while misses were charted
+//   too (mode "all").
+// - Games with that team's chart off are never counted (never zero).
+// - Shots without a location count in the totals and their own row, never in
+//   a zone.
+// - Official games of the selected season by default; All seasons and
+//   scrimmages / practices are options.
+
+const SEASON_SHOT_DISPLAYS = [
+    ["ppg", "Points per game"],
+    ["total", "Total points"],
+    ["fg", "FG%"],
+    ["madeAtt", "Made / attempted"],
+    ["locations", "Shot locations"]
+];
+
+const SEASON_SHOT_DEFAULTS = {
+    side: "team",
+    who: "all",
+    display: "ppg",
+    allSeasons: false,
+    includeUnofficial: false,
+    includePartial: false
+};
+
+const seasonShotState = { key: null, ...SEASON_SHOT_DEFAULTS };
+let seasonShotContext = null;
+
+function seasonShotPlural(count, word) {
+    return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+// Opponents are grouped by name ignoring capitals and extra spaces.
+function getOpponentGroupKey(name) {
+    return String(name ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function isOfficialShotGame(game) {
+    return typeof isOfficialGame === "function"
+        ? isOfficialGame(game)
+        : !["Scrimmage", "Practice"].includes(game?.gameType || "Regular Season");
+}
+
+// Whether misses were charted for a side at any point in the game.
+function hasMissesCharted(game, side) {
+    const tracking = Array.isArray(game.shotChartTracking) && game.shotChartTracking.length
+        ? game.shotChartTracking
+        : [{ team: getShotChartSetting(game, "team"), opponent: getShotChartSetting(game, "opponent") }];
+
+    return tracking.some((entry) => normalizeShotChartMode(entry?.[side]) === "all");
+}
+
+function getPlayersWhoPlayedSafely(game) {
+    if (typeof getPlayersWhoPlayed === "function") {
+        return getPlayersWhoPlayed(game);
+    }
+
+    return new Set([...(game.gameStarters || []), ...(game.subbedInPlayerIds || [])]);
+}
+
+// All the numbers for one selection. `teamGames` is every saved game of the
+// team (any season or type); deleted games are not in it.
+function computeSeasonShotChart(team, season, teamGames, choices) {
+    const state = { ...SEASON_SHOT_DEFAULTS, ...choices };
+    const side = state.side === "opponent" ? "opponent" : "team";
+
+    const inSeason = teamGames.filter(
+        (game) => game && (state.allSeasons || (game.season || team.season) === season)
+    );
+    const unofficialCharted = inSeason.filter(
+        (game) => !isOfficialShotGame(game) && getShotCoverage(game, side) !== "off"
+    );
+    const typed = inSeason.filter((game) => state.includeUnofficial || isOfficialShotGame(game));
+
+    // Opponent groups (with how many games each adds to the numbers).
+    const isIncluded = (coverage) =>
+        coverage === "complete" || coverage === "made" || (coverage === "partial" && state.includePartial);
+    const opponentGroups = new Map();
+
+    if (side === "opponent") {
+        typed.forEach((game) => {
+            const coverage = getShotCoverage(game, "opponent");
+
+            if (coverage === "off") {
+                return;
+            }
+
+            const key = getOpponentGroupKey(game.opponent) || "(no name)";
+            const group = opponentGroups.get(key) || { key, name: "", date: "", counted: 0, charted: 0 };
+            const date = String(game.gameDate || "");
+
+            if (!group.name || date >= group.date) {
+                group.name = String(game.opponent || "").trim().replace(/\s+/g, " ") || "Opponent";
+                group.date = date;
+            }
+
+            group.charted += 1;
+            group.counted += isIncluded(coverage) ? 1 : 0;
+            opponentGroups.set(key, group);
+        });
+    }
+
+    const opponentKey = side === "opponent" && state.who.startsWith("opp:") ? state.who.slice(4) : null;
+    const scope = opponentKey === null
+        ? typed
+        : typed.filter((game) => (getOpponentGroupKey(game.opponent) || "(no name)") === opponentKey);
+
+    const counts = { complete: [], made: [], partial: [], off: [] };
+
+    scope.forEach((game) => {
+        counts[getShotCoverage(game, side)].push(game);
+    });
+
+    const included = scope.filter((game) => isIncluded(getShotCoverage(game, side)));
+
+    // Who: all, one player, or shots whose shooter wasn't known.
+    const playerId = side === "team" && state.who !== "all" && state.who !== "unknown" ? state.who : null;
+    const shotMatches = (shot) => {
+        if (!shot || shot.side !== side) {
+            return false;
+        }
+
+        if (side === "team" && state.who === "unknown") {
+            return !shot.playerId;
+        }
+
+        return playerId === null || String(shot.playerId || "") === playerId;
+    };
+
+    const games = playerId === null
+        ? included
+        : included.filter((game) => [...getPlayersWhoPlayedSafely(game)].map(String).includes(playerId));
+    const shots = games.flatMap((game) => (Array.isArray(game.shots) ? game.shots : []).filter(shotMatches));
+    const fgGames = games.filter((game) => hasMissesCharted(game, side));
+
+    const located = shots.filter((shot) => getShotZone(shot));
+    const unlocated = shots.filter((shot) => !getShotZone(shot));
+    const rows = SHOT_COURT.zones.map((zone) =>
+        summarizeShots(located.filter((shot) => getShotZone(shot).n === zone.n), zone.name)
+    );
+
+    // Season box score check (only for the whole team, from the games' own
+    // field-goal numbers).
+    let boxCheck = null;
+
+    if (state.who === "all") {
+        const wholeGames = games.filter((game) => getShotCoverage(game, side) !== "partial");
+        const chartedMakes = (game) =>
+            (game.shots || []).filter((shot) => shot && shot.side === side && shot.made).length;
+
+        if (side === "team") {
+            const withBox = wholeGames.filter(
+                (game) => game.teamStats?.fieldGoals && typeof game.teamStats.fieldGoals === "object"
+            );
+            const complete = withBox.filter((game) => getShotCoverage(game, "team") === "complete");
+
+            if (withBox.length) {
+                boxCheck = {
+                    games: withBox.length,
+                    madeCharted: withBox.reduce((sum, game) => sum + chartedMakes(game), 0),
+                    madeBox: withBox.reduce((sum, game) => sum + (Number(game.teamStats.fieldGoals.made) || 0), 0),
+                    completeGames: complete.length,
+                    attemptsCharted: complete.reduce(
+                        (sum, game) => sum + (game.shots || []).filter((shot) => shot && shot.side === "team").length,
+                        0
+                    ),
+                    attemptsBox: complete.reduce(
+                        (sum, game) => sum + (Number(game.teamStats.fieldGoals.attempted) || 0),
+                        0
+                    )
+                };
+            }
+        } else if (wholeGames.length) {
+            boxCheck = {
+                games: wholeGames.length,
+                madeCharted: wholeGames.reduce((sum, game) => sum + chartedMakes(game), 0),
+                madeBox: wholeGames.reduce(
+                    (sum, game) =>
+                        sum +
+                        (game.scoringLog?.events || []).filter(
+                            (event) => event.type === "against" && (event.points === 2 || event.points === 3)
+                        ).length,
+                    0
+                ),
+                completeGames: 0
+            };
+        }
+    }
+
+    return {
+        state,
+        side,
+        inSeasonCount: inSeason.length,
+        unofficialCharted,
+        opponentGroups: [...opponentGroups.values()].sort((a, b) =>
+            a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+        ),
+        counts,
+        included,
+        games,
+        fgGames,
+        shots,
+        located,
+        unlocated,
+        rows,
+        noLocation: summarizeShots(unlocated, "No location recorded"),
+        totals: summarizeShots(shots, "All charted shots"),
+        boxCheck
+    };
+}
+
+// The team has a shot chart in at least one saved game (any season or type).
+function teamHasChartedGame(teamGames) {
+    return teamGames.some((game) => game && hasShotChart(game));
+}
+
+function renderSeasonShotChartSection(team, season, teamGames) {
+    if (!team || !teamHasChartedGame(teamGames)) {
+        seasonShotContext = null;
+        return "";
+    }
+
+    const key = `${team.id}|${season}`;
+
+    if (seasonShotState.key !== key) {
+        Object.assign(seasonShotState, SEASON_SHOT_DEFAULTS, { key });
+    }
+
+    seasonShotContext = { team, season, teamGames };
+
+    let data = computeSeasonShotChart(team, season, teamGames, seasonShotState);
+
+    // A chosen player or opponent that no longer has games goes back to All.
+    const whoStillListed =
+        seasonShotState.who === "all" ||
+        (data.side === "team" && seasonShotState.who === "unknown") ||
+        (data.side === "opponent" && data.opponentGroups.some((group) => `opp:${group.key}` === seasonShotState.who)) ||
+        (data.side === "team" && seasonShotState.who !== "unknown" && !seasonShotState.who.startsWith("opp:"));
+
+    if (!whoStillListed) {
+        seasonShotState.who = "all";
+        data = computeSeasonShotChart(team, season, teamGames, seasonShotState);
+    }
+
+    return buildSeasonShotSection(team, season, teamGames, data);
+}
+
+function buildSeasonShotSection(team, season, teamGames, data) {
+    const { state, side } = data;
+    const isTeam = side === "team";
+    const esc = escapeShotText;
+
+    const playerLabel = (id) => {
+        const player = team.roster?.find((item) => String(item.id) === String(id));
+
+        return player ? `#${player.number || "—"} ${player.name}` : "Removed player";
+    };
+
+    // ---- Who: players or opponents ----
+    let whoOptions;
+
+    if (isTeam) {
+        const allIncluded = computeSeasonShotChart(team, season, teamGames, { ...state, who: "all" });
+        const played = new Map();
+
+        allIncluded.included.forEach((game) => {
+            getPlayersWhoPlayedSafely(game).forEach((id) => {
+                played.set(String(id), (played.get(String(id)) || 0) + 1);
+            });
+        });
+
+        // Anyone with a charted shot counts as having played.
+        allIncluded.shots.forEach((shot) => {
+            if (shot.playerId && !played.has(String(shot.playerId))) {
+                played.set(String(shot.playerId), 1);
+            }
+        });
+
+        const rosterIds = (team.roster || []).map((player) => String(player.id));
+        const ids = [
+            ...rosterIds.filter((id) => played.has(id)),
+            ...[...played.keys()].filter((id) => !rosterIds.includes(id))
+        ];
+        const hasUnknown = allIncluded.shots.some((shot) => !shot.playerId);
+
+        if (state.who !== "all" && state.who !== "unknown" && !ids.includes(state.who)) {
+            ids.push(state.who);
+        }
+
+        whoOptions = [
+            ["all", `All players (whole team, ${seasonShotPlural(allIncluded.games.length, "game")})`],
+            ...ids.map((id) => [id, `${playerLabel(id)} (${seasonShotPlural(played.get(id) || 0, "game")})`]),
+            ...(hasUnknown || state.who === "unknown" ? [["unknown", "Shooter not known (team shots)"]] : [])
+        ];
+    } else {
+        const allIncluded = state.who === "all"
+            ? data
+            : computeSeasonShotChart(team, season, teamGames, { ...state, who: "all" });
+
+        whoOptions = [
+            ["all", `All opponents (${seasonShotPlural(allIncluded.games.length, "game")})`],
+            ...data.opponentGroups.map((group) => [
+                `opp:${group.key}`,
+                `${group.name} (${seasonShotPlural(group.counted, "game")}${group.counted < group.charted ? `, ${group.charted - group.counted} partial not included` : ""})`
+            ])
+        ];
+    }
+
+    const whoSelect = `
+        <label class="seasonShotWho">
+            <span>${isTeam ? "Player" : "Opponent"}</span>
+            <select data-season-shot-select="who">
+                ${whoOptions
+                    .map(([value, label]) => `<option value="${esc(value)}"${value === state.who ? " selected" : ""}>${esc(label)}</option>`)
+                    .join("")}
+            </select>
+        </label>
+    `;
+
+    const chip = (field, value, label) => {
+        const on = String(state[field]) === String(value);
+
+        return `<button type="button" class="shotReportChip${on ? " isOn" : ""}" data-season-shot="${field}:${esc(value)}" aria-pressed="${on}">${esc(label)}</button>`;
+    };
+
+    const tabs = `
+        <div class="shotReportTabs" role="group" aria-label="Team">
+            <button type="button" class="shotReportTab${isTeam ? " isOn" : ""}" data-season-shot="side:team" aria-pressed="${isTeam}">Our Team</button>
+            <button type="button" class="shotReportTab isOpponent${isTeam ? "" : " isOn"}" data-season-shot="side:opponent" aria-pressed="${!isTeam}">Opponents</button>
+        </div>
+    `;
+
+    const displayChips = `
+        <div class="shotReportChips" role="group" aria-label="Show">
+            ${SEASON_SHOT_DISPLAYS.map(([value, label]) => chip("display", value, label)).join("")}
+        </div>
+    `;
+
+    const optionChips = `
+        <div class="seasonShotOptions">
+            <div class="shotReportChips" role="group" aria-label="Seasons">
+                ${chip("allSeasons", false, season ? `${season} only` : "This season")}
+                ${chip("allSeasons", true, "All seasons")}
+            </div>
+            <div class="shotReportChips" role="group" aria-label="Game types">
+                ${chip("includeUnofficial", false, "Official games")}
+                ${chip("includeUnofficial", true, "Include scrimmages & practices")}
+            </div>
+            <div class="shotReportChips" role="group" aria-label="Partially charted games">
+                ${chip("includePartial", false, "Whole games only")}
+                ${chip("includePartial", true, "Include partially charted games")}
+            </div>
+        </div>
+    `;
+
+    // ---- What the numbers are based on ----
+    const { counts } = data;
+    const charted = counts.complete.length + counts.made.length + counts.partial.length;
+    const gameLabel = (game) =>
+        `vs ${game.opponent || "Opponent"}${game.gameDate ? ` (${game.gameDate})` : ""}`;
+    const coverageParts = [
+        counts.complete.length ? `${counts.complete.length} complete` : "",
+        counts.made.length ? `${counts.made.length} made shots only` : "",
+        counts.partial.length
+            ? `${counts.partial.length} partial (${state.includePartial ? "included" : "not included; see Include partially charted games"})`
+            : ""
+    ].filter(Boolean);
+
+    const gamesLine =
+        `<strong>Games:</strong> ${seasonShotPlural(charted, "game")} charted` +
+        (coverageParts.length ? `: ${esc(coverageParts.join(", "))}` : "") +
+        "." +
+        (counts.off.length ? ` ${seasonShotPlural(counts.off.length, "game")} not charted (not counted).` : "") +
+        (!state.includeUnofficial && data.unofficialCharted.length
+            ? ` ${data.unofficialCharted.length === 1 ? "1 charted scrimmage or practice" : `${data.unofficialCharted.length} charted scrimmages or practices`} left out.`
+            : "");
+
+    const whoName = isTeam
+        ? state.who === "all"
+            ? "the team"
+            : state.who === "unknown"
+              ? "team shots (shooter not known)"
+              : playerLabel(state.who)
+        : state.who === "all"
+          ? "all opponents"
+          : data.opponentGroups.find((group) => `opp:${group.key}` === state.who)?.name || "this opponent";
+
+    const usedLine =
+        `<strong>Used:</strong> points per game over ${seasonShotPlural(data.games.length, "game")}` +
+        (isTeam && isSeasonShotPlayerChoice(state) ? ` ${esc(playerLabel(state.who))} played` : "") +
+        `; FG% and made / attempted from ${seasonShotPlural(data.fgGames.length, "game")} with misses charted.`;
+
+    const locationLine = data.unlocated.length
+        ? `<strong>Locations:</strong> ${seasonShotPlural(data.unlocated.length, "charted shot")} without a location ` +
+          `(${data.noLocation.made} made, ${seasonShotPlural(data.noLocation.points, "point")}): counted in the totals ` +
+          "and the No location row, never placed in a zone."
+        : data.shots.length
+          ? `<strong>Locations:</strong> every one of the ${seasonShotPlural(data.shots.length, "charted shot")} has a location.`
+          : "";
+
+    const notes = [
+        `<p class="lineupNote lineupNoteInfo">${gamesLine}<br>${usedLine}${locationLine ? `<br>${locationLine}` : ""}</p>`
+    ];
+
+    const partialIncluded = data.games.filter((game) => getShotCoverage(game, side) === "partial");
+
+    if (partialIncluded.length) {
+        notes.push(
+            `<p class="lineupNote lineupNoteWarn"><strong>Partially charted games included:</strong> ` +
+                `${esc(partialIncluded.map(gameLabel).join(", "))}. Only the shots charted while the chart was on ` +
+                "are counted from these games, so points per game here are lower than the real scoring.</p>"
+        );
+    }
+
+    if (state.allSeasons) {
+        notes.push(`<p class="lineupNote lineupNoteInfo"><strong>All seasons</strong> are combined.</p>`);
+    }
+
+    if (state.includeUnofficial) {
+        notes.push(
+            `<p class="lineupNote lineupNoteInfo"><strong>Scrimmages and practices are included.</strong> ` +
+                "Other season figures in Reports use official games only.</p>"
+        );
+    }
+
+    // ---- The court ----
+    const gameCount = data.games.length;
+    const hasAttempts = data.rows.some((row) => row.attempts) || data.noLocation.attempts > 0;
+    let courtOptions = {};
+    let emptyMessage = "";
+
+    if (!gameCount) {
+        emptyMessage = charted
+            ? "No games are counted with these choices. Partially charted games can be added with Include partially charted games."
+            : `No charted games for ${whoName} with these choices.`;
+    } else if ((state.display === "fg" || state.display === "madeAtt") && !hasAttempts) {
+        emptyMessage = "No games with misses charted yet, so there are no shooting percentages or attempts for this selection.";
+    } else if (state.display === "locations" && !data.located.length) {
+        emptyMessage = "No charted shots with a location for this selection.";
+    }
+
+    if (gameCount && !emptyMessage) {
+        if (state.display === "locations") {
+            courtOptions = { shots: data.located };
+        } else {
+            const ramp = isTeam
+                ? ["#e6edf6", "#c3d3e8", "#8eaed3", "#4f7db3", "#0b3a6f"]
+                : ["#fbe9e7", "#f5c4be", "#e88a80", "#cf4c3f", "#b42318"];
+            const byPercent = state.display === "fg" || state.display === "madeAtt";
+            const maxPoints = Math.max(1, ...data.rows.map((row) => row.points));
+            const zoneFills = {}, zoneText = {};
+
+            data.rows.forEach((row, index) => {
+                const zone = SHOT_COURT.zones[index];
+                const level = byPercent
+                    ? (row.attempts ? Math.min(4, Math.floor((row.madeOfAttempts / row.attempts) * 5)) : -1)
+                    : (row.points ? Math.min(4, Math.floor(4.99 * row.points / maxPoints)) : -1);
+                let text;
+
+                if (state.display === "ppg") {
+                    text = (row.points / gameCount).toFixed(1);
+                } else if (state.display === "total") {
+                    text = String(row.points);
+                } else if (state.display === "fg") {
+                    text = row.attempts ? `${Math.round(100 * row.madeOfAttempts / row.attempts)}%` : "–";
+                } else {
+                    text = row.attempts ? `${row.madeOfAttempts}/${row.attempts}` : "–";
+                }
+
+                zoneFills[zone.n] = level < 0 ? "#f4f7fb" : ramp[level];
+                zoneText[zone.n] = {
+                    text,
+                    color: level >= 3 ? "#ffffff" : "#082b52",
+                    // The corner zones are narrow: long values are drawn smaller.
+                    size: (zone.n === 1 || zone.n === 5) && text.length >= 5 ? 13 : 17
+                };
+            });
+
+            courtOptions = { zoneFills, zoneText };
+        }
+    }
+
+    const colour = isTeam ? "#0b3a6f" : "#b42318";
+    const legend = {
+        ppg: `Each zone: field-goal points per game (${seasonShotPlural(gameCount, "game")}). Darker = more points. Free throws are not charted.`,
+        total: `Each zone: field-goal points in ${seasonShotPlural(gameCount, "game")}. Darker = more points. Free throws are not charted.`,
+        fg: `Each zone: FG% from ${seasonShotPlural(data.fgGames.length, "game")} with misses charted. Darker = higher percentage.`,
+        madeAtt: `Each zone: made / attempted from ${seasonShotPlural(data.fgGames.length, "game")} with misses charted. Darker = higher percentage.`,
+        locations:
+            `<span class="shotLegendDot" style="background:${colour}"></span>Made` +
+            (hasAttempts ? `<span class="shotLegendDot isHollow" style="border-color:${colour}"></span>Missed` : "") +
+            ` · ${seasonShotPlural(data.located.length, "shot")} placed`
+    }[state.display];
+
+    const zoneNote = data.unlocated.length && gameCount
+        ? `<p class="shotReportNote">The zones show only shots with a location; ${seasonShotPlural(data.noLocation.points, "point")} from shots without a location are in the table and totals.</p>`
+        : "";
+
+    // ---- Table ----
+    const ppgCell = (row) => (gameCount ? (row.points / gameCount).toFixed(1) : "–");
+    const tableRow = (row, extraClass) => `
+        <tr class="${extraClass || ""}">
+            <th scope="row">${esc(row.name)}</th>
+            <td>${ppgCell(row)}</td>
+            <td>${row.points}</td>
+            <td>${row.made}</td>
+            <td>${row.attempts ? `${row.madeOfAttempts}–${row.attempts}` : "–"}</td>
+            <td>${row.attempts ? `${Math.round(100 * row.madeOfAttempts / row.attempts)}%` : "–"}</td>
+        </tr>
+    `;
+
+    let boxLine = "";
+
+    if (data.boxCheck) {
+        const box = data.boxCheck;
+
+        boxLine = `Box score check (${seasonShotPlural(box.games, "whole game")}): ${box.madeCharted} of ${box.madeBox} made field goals charted` +
+            (box.completeGames
+                ? `; ${box.attemptsCharted} of ${box.attemptsBox} field-goal attempts charted (${seasonShotPlural(box.completeGames, "complete game")})`
+                : "") +
+            ".";
+    }
+
+    const body = !gameCount
+        ? `<p class="lineupEmpty">${esc(emptyMessage)}</p>`
+        : `
+            ${emptyMessage ? `<p class="lineupEmpty">${esc(emptyMessage)}</p>` : ""}
+            <svg class="shotReportCourt seasonShotCourt" viewBox="0 0 ${SHOT_VIEW_W} ${SHOT_VIEW_H}" role="img" aria-label="Season shot chart">${buildShotCourtSvg(courtOptions)}</svg>
+            ${emptyMessage ? "" : `<p class="shotReportLegend">${legend}</p>`}
+            ${zoneNote}
+            ${boxLine ? `<p class="shotReportAccounting">${esc(boxLine)}</p>` : ""}
+            <div class="shotReportTableWrap">
+                <table class="shotReportTable seasonShotTable">
+                    <thead>
+                        <tr>
+                            <th scope="col">Zone</th>
+                            <th scope="col">PPG</th>
+                            <th scope="col">Pts</th>
+                            <th scope="col">Made</th>
+                            <th scope="col">Made–Att</th>
+                            <th scope="col">FG%</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${data.rows.map((row) => tableRow(row)).join("")}
+                        ${data.unlocated.length ? tableRow(data.noLocation, "shotRowNoLocation") : ""}
+                        ${tableRow(data.totals, "shotRowTotal")}
+                    </tbody>
+                </table>
+            </div>
+            <p class="shotReportNote">PPG = field-goal points per game over ${seasonShotPlural(gameCount, "game")}. Made–Att and FG% use only shots charted while misses were charted too.</p>
+        `;
+
+    return `
+        <div class="reportSeasonShots" id="seasonShotChartSection" data-side="${side}" data-display="${esc(state.display)}">
+            <div class="seasonPlayerHeader">
+                <h4>Season Shot Charts</h4>
+            </div>
+            ${tabs}
+            ${whoSelect}
+            ${displayChips}
+            ${optionChips}
+            <div class="lineupNotes">${notes.join("")}</div>
+            ${body}
+        </div>
+    `;
+}
+
+function isSeasonShotPlayerChoice(state) {
+    return state.side === "team" && state.who !== "all" && state.who !== "unknown";
+}
+
+// A button or the player / opponent list changed one choice.
+function setSeasonShotChoice(raw) {
+    const text = String(raw || "");
+    const split = text.indexOf(":");
+
+    if (split < 1) {
+        return;
+    }
+
+    const field = text.slice(0, split);
+    const value = text.slice(split + 1);
+
+    if (field === "side") {
+        seasonShotState.side = value === "opponent" ? "opponent" : "team";
+        seasonShotState.who = "all";
+    } else if (field === "who") {
+        seasonShotState.who = value || "all";
+    } else if (field === "display") {
+        if (SEASON_SHOT_DISPLAYS.some(([key]) => key === value)) {
+            seasonShotState.display = value;
+        }
+    } else if (["allSeasons", "includeUnofficial", "includePartial"].includes(field)) {
+        seasonShotState[field] = value === "true";
+    }
+}
+
+// Rebuilds only the Season Shot Charts section after a choice.
+function refreshSeasonShotChartSection() {
+    const section = document.getElementById("seasonShotChartSection");
+
+    if (!section || !seasonShotContext) {
+        return;
+    }
+
+    const { team, season, teamGames } = seasonShotContext;
+
+    section.outerHTML = renderSeasonShotChartSection(team, season, teamGames);
 }
 
 // Last line: shotchart.js loaded completely (script.js checks this before using it).

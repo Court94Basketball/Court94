@@ -5238,6 +5238,68 @@ function showShotChartChoicesUnavailable() {
     }
 }
 
+// Reports > Season Shot Charts (built by shotchart.js). Hidden for teams that
+// never charted a game. If shotchart.js isn't working, or the section can't
+// be built, a short message is shown instead; the live shot chart is not
+// switched off by a report problem.
+function teamGamesHaveShotChart(teamGames) {
+    return teamGames.some((game) => {
+        const chart = game && game.shotChart;
+
+        return Boolean(
+            (Array.isArray(game && game.shots) && game.shots.length) ||
+            (chart && ((chart.team && chart.team !== "off") || (chart.opponent && chart.opponent !== "off")))
+        );
+    });
+}
+
+function renderSeasonShotChartsUnavailable() {
+    return `
+        <div class="reportSeasonShots" id="seasonShotChartSection">
+            <div class="seasonPlayerHeader"><h4>Season Shot Charts</h4></div>
+            <p class="lineupNote lineupNoteWarn" role="status">
+                Season shot charts can't be shown right now. The shot locations are saved with each game.
+                Closing and reopening Court94 may bring them back.
+            </p>
+        </div>
+    `;
+}
+
+function renderSeasonShotChartsForReport(team, season) {
+    const teamGames = savedGames.filter((game) => game && game.teamId === team.id);
+
+    if (!isShotChartAvailable() || typeof renderSeasonShotChartSection !== "function") {
+        return teamGamesHaveShotChart(teamGames) ? renderSeasonShotChartsUnavailable() : "";
+    }
+
+    try {
+        return renderSeasonShotChartSection(team, season, teamGames);
+    } catch (error) {
+        console.error("Season shot charts:", error);
+        return teamGamesHaveShotChart(teamGames) ? renderSeasonShotChartsUnavailable() : "";
+    }
+}
+
+// A Season Shot Charts button or list was changed: only that section is rebuilt.
+function changeSeasonShotChart(choice) {
+    if (!isShotChartAvailable()) {
+        return;
+    }
+
+    try {
+        setSeasonShotChoice(choice);
+        refreshSeasonShotChartSection();
+    } catch (error) {
+        console.error("Season shot charts:", error);
+
+        const section = document.getElementById("seasonShotChartSection");
+
+        if (section) {
+            section.outerHTML = renderSeasonShotChartsUnavailable();
+        }
+    }
+}
+
 // A game report when shotchart.js isn't working: games with a chart say it
 // can't be shown (the saved shots are kept); other games look as before.
 function showShotChartReportUnavailable(view, game) {
@@ -8671,6 +8733,8 @@ if (!teamId || !selectedSeason) {
                 <h3>No official games yet</h3>
                 <p>${renderUnofficialGamesNote(seasonGames)}</p>
             </div>
+
+            ${renderSeasonShotChartsForReport(team, selectedSeason)}
         `;
 
         wireReportPastGames(reportsContent);
@@ -8857,6 +8921,8 @@ if (!teamId || !selectedSeason) {
         </div>
 
         ${renderSeasonShootingSection(teamGames, team)}
+
+        ${renderSeasonShotChartsForReport(team, selectedSeason)}
 
         ${renderSeasonLineupSection(teamGames, team, selectedSeason)}
 
@@ -9405,6 +9471,21 @@ updateAppTeamBadge();
             "reportPlayerFilter"
         ) {
             renderPlayerGameReport();
+        }
+
+        if (event.target.matches("[data-season-shot-select]")) {
+            changeSeasonShotChart(`who:${event.target.value}`);
+        }
+    });
+
+// Season Shot Charts buttons (Our Team / Opponents, display, options).
+document
+    .getElementById("reportsContent")
+    .addEventListener("click", (event) => {
+        const button = event.target.closest("[data-season-shot]");
+
+        if (button) {
+            changeSeasonShotChart(button.dataset.seasonShot);
         }
     });
 
