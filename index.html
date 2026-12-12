@@ -844,6 +844,18 @@
         +3
     </button>
 
+    <!-- UNDO comes before MISS 2 / MISS 3 so that, in two rows, MISS 2 sits
+         under +2 and MISS 3 under +3 (+1 +2 +3 / UNDO MISS 2 MISS 3). -->
+    <button
+        id="opponentUndoButton"
+        class="opponentUndoButton"
+        type="button"
+        aria-label="Undo the last opponent entry"
+        disabled
+    >
+        UNDO
+    </button>
+
     <!-- Only with the opponent shot chart on "Made and missed shots". -->
     <button
         class="opponentMissButton"
@@ -863,16 +875,6 @@
         hidden
     >
         MISS 3
-    </button>
-
-    <button
-        id="opponentUndoButton"
-        class="opponentUndoButton"
-        type="button"
-        aria-label="Undo the last opponent entry"
-        disabled
-    >
-        UNDO
     </button>
 </div>
 

@@ -4842,14 +4842,18 @@ p.betaNoticeText {
     transform: scale(0.97);
 }
 
-/* Phones (bottom bar): +1 +2 +3 on the first row, MISS 2 MISS 3 UNDO below. */
+/* Phones and Split View (bottom bar): the opponent score on the left across
+   both rows, then +1 +2 +3 on the first row and UNDO MISS 2 MISS 3 below,
+   so each MISS sits exactly under its made button (index.html order). */
 .opponentScoring.opponentMissesOn {
-    flex-wrap: wrap;
+    display: grid;
+    /* The score keeps its usual 64 px (long names end in "…" as before). */
+    grid-template-columns: 64px repeat(3, minmax(56px, 1fr));
 }
 
-.opponentScoring.opponentMissesOn .opponentMissButton,
-.opponentScoring.opponentMissesOn .opponentUndoButton {
-    flex: 1 1 28%;
+.opponentScoring.opponentMissesOn .opponentScoreBadge {
+    grid-row: span 2;
+    min-width: 0;
 }
 
 #liveGameScreen:has(#opponentScoring.opponentMissesOn:not([hidden])) {
