@@ -16,6 +16,12 @@
     - [ ] **Season with no games.** Like the rest of Reports, the Season Shot Charts section appears only when the selected season has at least one completed game. A coach who picks a season with no games cannot reach the "All seasons" option from there; they must pick a season that has games.
     - [ ] **Opponent names spelled differently.** Opponents are grouped by name, ignoring capitals and extra spaces only. Different spellings of the same school (for example "Central" and "Central HS") appear as separate opponents in the opponent list (each with its game count), so their games are not combined in a single-opponent report. "All opponents" still includes every game.
 
+## Outstanding usability improvement — after Stage 2 iPad testing (owner decision, December 13, 2026)
+
+- [ ] **Unfinished game: replace-confirmation wording and the Unfinished game bar.** Found in Stage 2 iPad testing on staging 5084cecb1f and reproduced on production 0b0783e270 (present in both; not caused by shot charts). Starting a new game while one is unfinished asks "Delete the unfinished game … All of its stats will be permanently deleted." Tapping OK deletes nothing yet: the old game is replaced only when the new game is actually started (Start Game on the setup screen). Leaving the New Game form keeps it, and the "Unfinished game vs …" bar keeps showing, so it looks as if the delete failed. No data is lost or damaged.
+  - Approved direction (option 1): **keep the existing safety logic unchanged.** Change the message to say the unfinished game will be deleted when the new game starts and is kept if the coach goes back without starting. While a replacement has been chosen, the bar reads something like "Unfinished game vs Test1 — will be replaced when the new game starts".
+  - Code: `confirmReplaceUnfinishedGame`, `openNewGameScreen`, the Start Game check and `updateUnfinishedGameBar` in `script.js`. Reproduction script: `court94-test-tools/dev-tests/shot-charts/repro-unfinished-replace.js`.
+
 ## First: safety, inspection, and deployment diagnosis
 
 - [ ] **Read-only project audit.** Identify source files, entry points, dependencies, local/dev run method, Git state, storage mechanism, and deployment configuration. Do not edit in the initial review.
@@ -81,6 +87,7 @@
   - Game totals, season averages and defensive reporting.
   - Untracked games must be told apart from games with zero forced turnovers (never averaged in as zero).
   - **Existing-code discrepancy to resolve in the specification (found December 12, 2026):** the current statistic stored as `forcedTurnovers` actually counts *all* opponent turnovers, forced and unforced. It is labelled "Opp TO" on the tracker and Game Setup, and "Forced TO's" / "Forced Turnovers" in reports. Saved games and backups already use it with that meaning. The new statistic therefore needs its own stored name (so older games are never reinterpreted), and the report labels need care. One example: the summary comparison pairs our Turnovers with `forcedTurnovers`. Our player steals (`steals`) and the opponent statistics (`opponentSteals`) exist and need clear linking rules.
+- [ ] **Discard Unfinished Game option (potential future improvement, recorded December 13, 2026; not approved for building).** A dedicated, clearly labelled way to throw away an unfinished game on purpose (for example from the Unfinished game bar or the game's own screen), separate from starting a new game. To consider in its specification: a strong confirmation, whether a discarded unfinished game should go to Recently Deleted so it can be recovered, and keeping the current rule that a game is never lost just by leaving a screen or closing Court94.
 - [ ] **Demo vs Team Edition behavior.** Audit whether the intended three-completed-game demo limit is implemented and reliable. Avoid changing plans or pricing without approval.
 
 ## Suggested order for the first paid Claude Code session
