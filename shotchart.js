@@ -672,9 +672,22 @@ const shotReportIds = {
 };
 
 const shotReportState = {
-    live: { key: null, side: "team", player: "all", period: "game", view: "shots" },
-    screen: { key: null, side: "team", player: "all", period: "game", view: "shots" }
+    live: { key: null, side: "team", player: "all", period: "game" },
+    screen: { key: null, side: "team", player: "all", period: "game" }
 };
+
+// What the court shows, the same choices for both teams (Season Shot Charts'
+// displays without points per game). Total points first. The choice is kept
+// between games, and between the live Summary and saved games, until Court94
+// is closed (owner decisions, December 13, 2026).
+const GAME_SHOT_DISPLAYS = [
+    ["total", "Total points"],
+    ["fg", "FG%"],
+    ["madeAtt", "Made / attempted"],
+    ["locations", "Shot locations"]
+];
+
+let gameShotDisplay = "total";
 
 const shotReportArgs = {};
 
@@ -752,7 +765,7 @@ function renderShotChartReport(view, game, team, periods) {
     const key = String(game.id || game.completedGameId || "live");
 
     if (state.key !== key) {
-        Object.assign(state, { key, side: "team", player: "all", period: "game", view: "shots" });
+        Object.assign(state, { key, side: "team", player: "all", period: "game" });
     }
 
     if (state.period !== "game" && !periods.includes(state.period)) {
@@ -773,7 +786,13 @@ function renderShotChartReport(view, game, team, periods) {
             const value = raw.slice(raw.indexOf(":") + 1);
             const current = shotReportState[view];
 
-            current[field] = value;
+            if (field === "display") {
+                if (GAME_SHOT_DISPLAYS.some(([key]) => key === value)) {
+                    gameShotDisplay = value;
+                }
+            } else if (["side", "player", "period"].includes(field)) {
+                current[field] = value;
+            }
 
             if (field === "side") {
                 current.player = "all";
@@ -822,8 +841,8 @@ function buildShotReport(game, team, periods, state) {
     });
     const noLocationRow = summarizeShots(unlocated, "No location recorded");
     const totals = summarizeShots(selected, "All charted shots");
-    const maxPoints = Math.max(1, ...rows.map((row) => row.points));
     const showAttempts = selected.some((shot) => shot.mode === "all");
+    const display = gameShotDisplay;
 
     const coverageLabel = {
         complete: ["Complete", "Made and missed shots were charted for the whole game.", "isComplete"],
@@ -852,46 +871,39 @@ function buildShotReport(game, team, periods, state) {
     const periodChips = `<div class="shotReportChips" role="group" aria-label="Period">
             ${chip("period", "game", "Game", state.period === "game")}
             ${periods.map((period) => chip("period", period, period, state.period === period)).join("")}
-            <span class="shotReportSpacer"></span>
-            ${chip("view", "shots", "Shots", state.view === "shots")}
-            ${chip("view", "zones", "Zones", state.view === "zones")}
         </div>`;
 
-    // The court: shots (solid = made, hollow = missed) or shaded zones with
-    // the value written in each.
-    let courtOptions;
+    const displayChips = `<div class="shotReportChips" role="group" aria-label="Show">
+            ${GAME_SHOT_DISPLAYS.map(([value, label]) => chip("display", value, label, display === value)).join("")}
+        </div>`;
 
-    if (state.view === "zones") {
-        const ramp = isTeam
-            ? ["#e6edf6", "#c3d3e8", "#8eaed3", "#4f7db3", "#0b3a6f"]
-            : ["#fbe9e7", "#f5c4be", "#e88a80", "#cf4c3f", "#b42318"];
-        const zoneFills = {}, zoneText = {};
+    // The court: the same displays and the same rules for both teams, drawn
+    // by the code Season Shot Charts uses. FG% and made / attempted need
+    // shots charted while misses were charted too; without them the court
+    // says so instead of showing empty percentages.
+    let courtOptions = {};
+    let emptyMessage = "";
 
-        rows.forEach((row, index) => {
-            const zone = SHOT_COURT.zones[index];
-            const level = showAttempts && isTeam
-                ? (row.attempts ? Math.min(4, Math.floor((row.madeOfAttempts / row.attempts) * 5)) : -1)
-                : (row.points ? Math.min(4, Math.floor(4.99 * row.points / maxPoints)) : -1);
-
-            zoneFills[zone.n] = level < 0 ? "#f4f7fb" : ramp[level];
-            zoneText[zone.n] = {
-                text: showAttempts && isTeam
-                    ? (row.attempts ? `${row.madeOfAttempts}/${row.attempts}` : "–")
-                    : `${row.points} pts`,
-                color: level >= 3 ? "#ffffff" : "#082b52"
-            };
-        });
-
-        courtOptions = { zoneFills, zoneText };
+    if ((display === "fg" || display === "madeAtt") && !showAttempts) {
+        emptyMessage = "Misses weren't charted for this selection, so there are no shooting percentages or attempts.";
+    } else if (display === "locations" && !located.length) {
+        emptyMessage = "No charted shots with a location for this selection.";
     } else {
-        courtOptions = { shots: located };
+        courtOptions = display === "locations"
+            ? { shots: located }
+            : buildShotZoneCourtOptions(rows, display, isTeam);
     }
 
     const colour = isTeam ? "#0b3a6f" : "#b42318";
-    const legend = state.view === "zones"
-        ? (showAttempts && isTeam ? "Each zone: made / attempted. Darker = higher percentage." : "Each zone: points. Darker = more points.")
-        : `<span class="shotLegendDot" style="background:${colour}"></span>Made` +
-          (showAttempts ? `<span class="shotLegendDot isHollow" style="border-color:${colour}"></span>Missed` : "");
+    const legend = {
+        total: "Each zone: field-goal points. Darker = more points. Free throws are not charted.",
+        fg: "Each zone: FG% from shots charted while misses were charted. Darker = higher percentage.",
+        madeAtt: "Each zone: made / attempted from shots charted while misses were charted. Darker = higher percentage.",
+        locations:
+            `<span class="shotLegendDot" style="background:${colour}"></span>Made` +
+            (showAttempts ? `<span class="shotLegendDot isHollow" style="border-color:${colour}"></span>Missed` : "") +
+            ` · ${located.length} shot${located.length === 1 ? "" : "s"} placed`
+    }[display];
 
     // What was charted, and what wasn't.
     const boxScore = getShotBoxScore(game, state.side);
@@ -909,10 +921,10 @@ function buildShotReport(game, team, periods, state) {
     const tableRow = (row, extraClass) => `
         <tr class="${extraClass || ""}">
             <th scope="row">${escapeShotText(row.name)}</th>
-            <td>${showAttempts ? (row.attempts ? `${row.madeOfAttempts}–${row.attempts}` : "–") : row.made}</td>
-            <td>${showAttempts && row.attempts ? `${Math.round(100 * row.madeOfAttempts / row.attempts)}%` : "–"}</td>
             <td>${row.points}</td>
-            <td class="shotBarCell">${extraClass ? "" : `<span class="shotBar"><span style="width:${Math.round(100 * row.points / maxPoints)}%;background:${colour}"></span></span>`}</td>
+            <td>${row.made}</td>
+            <td>${row.attempts ? `${row.madeOfAttempts}–${row.attempts}` : "–"}</td>
+            <td>${row.attempts ? `${Math.round(100 * row.madeOfAttempts / row.attempts)}%` : "–"}</td>
         </tr>
     `;
 
@@ -924,18 +936,20 @@ function buildShotReport(game, team, periods, state) {
         </div>
         ${playerChips}
         ${periodChips}
+        ${displayChips}
+        ${emptyMessage ? `<p class="lineupEmpty shotReportEmpty">${escapeShotText(emptyMessage)}</p>` : ""}
         <svg class="shotReportCourt" viewBox="0 0 ${SHOT_VIEW_W} ${SHOT_VIEW_H}" role="img" aria-label="Shot chart">${buildShotCourtSvg(courtOptions)}</svg>
-        <p class="shotReportLegend">${legend}</p>
+        ${emptyMessage ? "" : `<p class="shotReportLegend">${legend}</p>`}
         <p class="shotReportAccounting">${escapeShotText(accounting)}</p>
         <div class="shotReportTableWrap">
             <table class="shotReportTable">
                 <thead>
                     <tr>
                         <th scope="col">Zone</th>
-                        <th scope="col">${showAttempts ? "Made–Att" : "Made"}</th>
-                        <th scope="col">FG%</th>
                         <th scope="col">Pts</th>
-                        <th scope="col">Points by zone</th>
+                        <th scope="col">Made</th>
+                        <th scope="col">Made–Att</th>
+                        <th scope="col">FG%</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -959,6 +973,47 @@ function summarizeShots(shots, name) {
         attempts: withMisses.length,
         madeOfAttempts: withMisses.filter((shot) => shot.made).length
     };
+}
+
+// Shared by a game's Shot Chart and Season Shot Charts: the shading of each
+// zone and the value written in it, for one display ("ppg" needs gameCount;
+// "total", "fg", "madeAtt"). rows: summarizeShots() per zone, in
+// SHOT_COURT.zones order. Both teams are shown the same way (blue / red).
+function buildShotZoneCourtOptions(rows, display, isTeam, gameCount) {
+    const ramp = isTeam
+        ? ["#e6edf6", "#c3d3e8", "#8eaed3", "#4f7db3", "#0b3a6f"]
+        : ["#fbe9e7", "#f5c4be", "#e88a80", "#cf4c3f", "#b42318"];
+    const byPercent = display === "fg" || display === "madeAtt";
+    const maxPoints = Math.max(1, ...rows.map((row) => row.points));
+    const zoneFills = {}, zoneText = {};
+
+    rows.forEach((row, index) => {
+        const zone = SHOT_COURT.zones[index];
+        const level = byPercent
+            ? (row.attempts ? Math.min(4, Math.floor((row.madeOfAttempts / row.attempts) * 5)) : -1)
+            : (row.points ? Math.min(4, Math.floor(4.99 * row.points / maxPoints)) : -1);
+        let text;
+
+        if (display === "ppg") {
+            text = (row.points / gameCount).toFixed(1);
+        } else if (display === "total") {
+            text = String(row.points);
+        } else if (display === "fg") {
+            text = row.attempts ? `${Math.round(100 * row.madeOfAttempts / row.attempts)}%` : "–";
+        } else {
+            text = row.attempts ? `${row.madeOfAttempts}/${row.attempts}` : "–";
+        }
+
+        zoneFills[zone.n] = level < 0 ? "#f4f7fb" : ramp[level];
+        zoneText[zone.n] = {
+            text,
+            color: level >= 3 ? "#ffffff" : "#082b52",
+            // The corner zones are narrow: long values are drawn smaller.
+            size: (zone.n === 1 || zone.n === 5) && text.length >= 5 ? 13 : 17
+        };
+    });
+
+    return { zoneFills, zoneText };
 }
 
 // The game's own field-goal numbers, to compare with the chart (only when
@@ -1439,44 +1494,9 @@ function buildSeasonShotSection(team, season, teamGames, data) {
     }
 
     if (gameCount && !emptyMessage) {
-        if (state.display === "locations") {
-            courtOptions = { shots: data.located };
-        } else {
-            const ramp = isTeam
-                ? ["#e6edf6", "#c3d3e8", "#8eaed3", "#4f7db3", "#0b3a6f"]
-                : ["#fbe9e7", "#f5c4be", "#e88a80", "#cf4c3f", "#b42318"];
-            const byPercent = state.display === "fg" || state.display === "madeAtt";
-            const maxPoints = Math.max(1, ...data.rows.map((row) => row.points));
-            const zoneFills = {}, zoneText = {};
-
-            data.rows.forEach((row, index) => {
-                const zone = SHOT_COURT.zones[index];
-                const level = byPercent
-                    ? (row.attempts ? Math.min(4, Math.floor((row.madeOfAttempts / row.attempts) * 5)) : -1)
-                    : (row.points ? Math.min(4, Math.floor(4.99 * row.points / maxPoints)) : -1);
-                let text;
-
-                if (state.display === "ppg") {
-                    text = (row.points / gameCount).toFixed(1);
-                } else if (state.display === "total") {
-                    text = String(row.points);
-                } else if (state.display === "fg") {
-                    text = row.attempts ? `${Math.round(100 * row.madeOfAttempts / row.attempts)}%` : "–";
-                } else {
-                    text = row.attempts ? `${row.madeOfAttempts}/${row.attempts}` : "–";
-                }
-
-                zoneFills[zone.n] = level < 0 ? "#f4f7fb" : ramp[level];
-                zoneText[zone.n] = {
-                    text,
-                    color: level >= 3 ? "#ffffff" : "#082b52",
-                    // The corner zones are narrow: long values are drawn smaller.
-                    size: (zone.n === 1 || zone.n === 5) && text.length >= 5 ? 13 : 17
-                };
-            });
-
-            courtOptions = { zoneFills, zoneText };
-        }
+        courtOptions = state.display === "locations"
+            ? { shots: data.located }
+            : buildShotZoneCourtOptions(data.rows, state.display, isTeam, gameCount);
     }
 
     const colour = isTeam ? "#0b3a6f" : "#b42318";
