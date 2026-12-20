@@ -14,8 +14,26 @@
   - Not dependent on Recently Deleted testing, cloud sync or the next production release; that preparation work is kept as it is.
   - Known limitations of Stage 2 Season Shot Charts (recorded December 12, 2026, for future consideration; the owner asked not to expand Stage 2 to address them):
     - [ ] **Season with no games.** Like the rest of Reports, the Season Shot Charts section appears only when the selected season has at least one completed game. A coach who picks a season with no games cannot reach the "All seasons" option from there; they must pick a season that has games.
-    - [ ] **Single-game Zones view: different values for the two teams (found in the full-game endurance test, December 13, 2026; for future review, not changed in the first production release).** In a game's Shot Chart, the Zones view shows made / attempted for Our Team when misses were charted, but always total points for Opponents, even when opponent misses were charted (`shotchart.js`, the zones view uses made/attempted only for our team). Decide whether both teams should show the same measure, or offer a choice.
+    - [x] **Single-game Zones view: different values for the two teams (found in the full-game endurance test, December 13, 2026).** **Completed and released December 19, 2026 (production b0644f0145, main 7ce2eeb).** A game's Shot Chart (live Summary and saved reports) now offers the same four displays for Our Team and Opponents — Total points (default), FG%, Made / attempted, Shot locations — drawn by the same code as Season Shot Charts; the choice is kept between games until Court94 is closed; table Zone | Pts | Made | Made–Att | FG%. Core scouting need: points by zone in a scouted team's game reports even when misses are charted. Tested on staging 3f3b8b3464 and on the owner's iPad in production.
     - [ ] **Opponent names spelled differently.** Opponents are grouped by name, ignoring capitals and extra spaces only. Different spellings of the same school (for example "Central" and "Central HS") appear as separate opponents in the opponent list (each with its game count), so their games are not combined in a single-opponent report. "All opponents" still includes every game.
+
+## Outstanding reliability priority — before cloud synchronization (owner decision, December 19, 2026)
+
+- [ ] **Chromium: a hard force-close under heavy CPU load can lose the newest game data.** Pre-existing (production dda754a51a and b0644f0145 alike); not an iPad issue. In a controlled test (`court94-test-tools/pw-durab-ab.js`), every browser process was force-killed 6–10 seconds after the last action of a brand-new session while every CPU core was busy. The game in progress was lost in 13 of 20 runs on dda754a51a and 9 of 20 on b0644f0145 (a chance difference; the saving code is identical). The IndexedDB safety copy rescued a few. Idle Chromium kept 80 of 80, even with a kill 0.1 seconds after the last action; WebKit (every iPad browser) kept 24 of 24, loaded or idle. It explains the one 10-of-13 test result of December 14, 2026.
+  - Affects Chromium-based devices (Android tablets, Chromebooks, Windows and Mac Chrome/Edge) only when the whole browser crashes, is force-quit or loses power within seconds of tracking while the device is heavily loaded.
+  - Must be investigated and addressed before cloud synchronization, because sync adds more storage writes and relies on the device copy being complete. Details: `supabase-plan/docs/game-zones-display-results.md` and `court94-release-tools/known-issues.txt`.
+
+## Highest development priority after the first production sync release (owner decision, December 20, 2026)
+
+- [ ] **Edit Completed Games, starting with Correct a Basket.** Real in-season need (December 2026): a 2-point basket was credited to the wrong player; the team score was right, but both players' statistics were wrong. Cloud synchronization stays the immediate priority (the owner declined adding 6–8 working days before it). **No implementation until the first production sync release is out and the specification and screens are approved.** Assessment: `supabase-plan/docs/reassign-basket-assessment.md`.
+  - **Correct player attribution:** move a made basket (+1, +2, +3) from one player to another, in the same game and period.
+  - **Reassign unknown team baskets:** credit a team basket with an unknown shooter to a player, and the reverse.
+  - **Must keep unchanged:** team score, team shooting totals (FG, 3PT, FT), the charted shot's location, the period and lineup plus/minus. Only the player credited changes; the players' game and period totals move with the basket, using the same arithmetic as the live tracker.
+  - **Never guess.** Where the original lineup cannot be reliably established (scoring/lineup tracking was off, or the recorded lineups do not show the new player on the floor for that basket), Court94 does not infer or change who was on the floor and leaves lineup records and plus/minus exactly as recorded, and says so plainly to the coach. Whether such a correction is still allowed (with that notice) or blocked is decided in the specification. Likewise, when several charted shots could be the basket, the coach picks the shot; when the basket was not charted, no shot is changed.
+  - Keep the previous version so a correction can be undone. Each game carries its own list of corrections (what, when), included in backups and sync. Every corrected game passes the same checks as a restored backup before it is saved.
+  - Proof of correctness before release: the same game tracked twice through the live tracker (once crediting player A, once player B), then corrected from A to B, must produce identical statistics in every field.
+  - Later parts, after Correct a Basket: correcting other individual and team statistics, and correcting shot locations after reviewing film. Same pattern: same permanent ID, new version, edit list, linked totals kept consistent.
+  - **Cloud architecture requirement (must hold in the first sync release, so no restructuring later):** a correction is a new revision of the same game ID; every earlier version is kept on the server; an upload based on an older copy is refused and goes to the coach's choice, never silently overwritten; season reports recalculate from saved games. Recorded in `supabase-plan/docs/cloud-sync-mvp-plan.md`, section 9.
 
 ## Outstanding usability improvement — after Stage 2 iPad testing (owner decision, December 13, 2026)
 
@@ -67,7 +85,7 @@
   - Notes can be added or edited after a game has been saved.
   - Notes must work offline and be included in backups and, later, cloud sync.
   - Planned data shape: one text field `notes` on the game (kept with the game in progress until it is saved). Backup validation already requires `notes` to be text.
-- [ ] **Edit Completed Games (requested by the owner, December 2026; not yet approved for building).**
+- [ ] **Edit Completed Games (requested by the owner, December 2026).** **Now the highest priority after the first production sync release; see that section near the top of this document.**
   - Coaches can return to a saved game and correct statistics and game information.
   - The permanent game ID is kept; the edited game replaces the saved one with the same ID.
   - Season reports and averages update automatically (they are calculated from saved games).
