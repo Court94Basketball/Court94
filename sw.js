@@ -20,15 +20,15 @@
 // fingerprint left out of date stops the update from installing, never mixes
 // versions. APP_VERSION is the first 10 characters of the SHA-256 of the
 // "<file> <fingerprint>" lines.
-const APP_VERSION = "b0644f0145";
+const APP_VERSION = "8e5129b90a";
 const APP_FILES = {
     "index.html": "14e05b195a21288d1b466275ea2b2e9235f7c4c6a09b64658af2dfd9633cc4f8",
-    "style.css": "6083ba14c648ab711e08fccb1327bdc7c007c7ba0c0392998f3a15769d7f539d",
+    "style.css": "675c86e31229ef458d4dea2ae87ed062c72a853634bcf5597a646bde1845c332",
     "script.js": "03e643f848fadd65880356661992c825efec2f260adcfb3423d4e6a6d83547b0",
     "backup.js": "1646d4a292ae6e69f46ccfc4a0f726798bd81c22a4572b365d224ffaa2fc544d",
     "storage.js": "04dcbda3ce54a1e244edf58348cf20bedacb57e00bc6aa5608a8c714933f0edb",
     "offline.js": "9aae3a7cd4901b3217fa25652e4d4d24126849cf021ddacd0124efba8a93e775",
-    "safetycopy.js": "1cd9a5c52fd55165cdea9c9bb7cd19e7e087af925bf6d51cdaad95b61e800cc5",
+    "safetycopy.js": "b3a92242f77b2f051fbc323c16686949250be19699864266e3a814b067dd4c1c",
     "shotchart.js": "7514dc6e85eeb3f56ceceff16828481c65879d2c9cf862fcfd96b2ff3edb32ff",
     "images/Court94 Banner Logo.png": "f751396ce17a0b7138c9d153ad5d1a4ed368f03fc5aec3c9e3920f143f57681d",
     "images/Court94-logo.png": "d6337ca2da22f2d1ba490e7f659f86dce175454bc8700c3ee16a760dd2cfbfc4"
